@@ -6,7 +6,7 @@ Bleed runs on your PC. It has no account, no ads and no tracking. It connects on
 
 ## Install
 
-1. Unzip `Bleed-1.1.1-windows-x64.zip` anywhere.
+1. Unzip `Bleed-1.1.2-windows-x64.zip` anywhere.
 2. Run `Bleed.exe`.
 3. Add an Xtream login, a playlist link or an M3U file.
 
