@@ -44,10 +44,8 @@ namespace bleed.core
     full_rate: bool = true
     clock24: bool = true
     fit: Fit = .Contain
-    resume_channel: bool = true
     reduce_motion: bool = false
     source: u64 = 0
-    channel: u64 = 0
     w: f32 = 1280.0
     h: f32 = 720.0
     maximised: bool = false

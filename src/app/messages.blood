@@ -76,7 +76,7 @@ pub fn update(mut s: App, move m: Msg) {
             s.rehide()
             s.acts.push(.SaveState)
         }
-        .Point { kind, at } => s.cursor[kind.index()] = at
+        .Point { kind, at } => { s.cursor[kind.index()] = at; s.blank = false }
         .Play { item } => {
             if s.cat.items[item.to_u64()].heading { return }
             let kind = s.cat.items[item.to_u64()].kind
@@ -108,7 +108,7 @@ pub fn update(mut s: App, move m: Msg) {
         .Open { item } => s.open_item(item)
         .ClosePage => { s.page = .None; s.detail = .None }
         .Season { n } => { s.season = n; s.scroll[Pane.Parts.at()] = s.clamp_scroll(.Parts, s.scroll[Pane.Parts.at()]) }
-        .Prog { item, prog } => { s.prog = .Some((item, prog)); s.point_at(item) }
+        .Prog { item, prog } => { s.blank = false; s.prog = .Some((item, prog)); s.point_at(item) }
         .CloseProg => s.prog = .None
         .Remind { item, prog } => {
             let id = s.cat.items[item.to_u64()].id
@@ -196,7 +196,6 @@ pub fn update(mut s: App, move m: Msg) {
         .ToggleHardware => { s.saved.prefs.hardware = !s.saved.prefs.hardware; s.set("hwdec", if s.saved.prefs.hardware { "auto-safe" } else { "no" }); s.acts.push(.SaveState) }
         .ToggleFullRate => { s.saved.prefs.full_rate = !s.saved.prefs.full_rate; s.set("deinterlace", if s.saved.prefs.full_rate { "auto" } else { "no" }); s.acts.push(.SaveState) }
         .ToggleClock => { s.saved.prefs.clock24 = !s.saved.prefs.clock24; s.acts.push(.SaveState) }
-        .ToggleResume => { s.saved.prefs.resume_channel = !s.saved.prefs.resume_channel; s.acts.push(.SaveState) }
         .ToggleMotion => { s.saved.prefs.reduce_motion = !s.saved.prefs.reduce_motion; s.acts.push(.SaveState) }
         .Buffer { secs } => { s.saved.prefs.buffer = secs; s.apply_buffer(); s.acts.push(.SaveState) }
         .ClearHistory => { let old: Undo = .History { recents: std.mem.take(mut s.saved.recents), marks: std.mem.take(mut s.saved.marks) }; for k in 0..3u64 { s.relist(KINDS[k]) }; s.acts.push(.SaveState); s.offer_undo("Watch history cleared.", move old) }
@@ -272,6 +271,12 @@ pub fn App.step(mut s: App, dx: i64, dy: i64) {
     if s.page is .Some(_) { s.scroll[Pane.Parts.at()] = s.clamp_scroll(.Parts, s.scroll[Pane.Parts.at()] + dy.to_f32() * PART_ROW); return }
     let k = s.screen.kind().index()
     let count = s.shown[k].len()
+    // The first press only picks where to start; Left and Right still change group and time.
+    if s.blank && (dy != 0 || k != 0) {
+        if s.screen == .Guide { if s.guided.len() == 0 { return }; s.cursor[0] = s.guided[s.guide_row(s.cursor[0])] }
+        s.blank = false
+        return
+    }
     match s.screen {
         .Live => { if dy != 0 { s.cursor[k] = s.past_headings(shift(s.cursor[k], dy, count), dy); s.reveal(.Channels, s.cursor[k]) } else { s.step_group(dx) } }
         .Guide => if dy != 0 { if s.guided.len() > 0 { let r = shift(s.guide_row(s.cursor[k]), dy, s.guided.len()); s.cursor[k] = s.guided[r]; s.reveal(.GuideRows, r) } } else { s.guide_from = guide_limit(s.guide_from + dx * 1800, s.clock) }
@@ -323,7 +328,7 @@ pub fn App.enter(mut s: App) {
         return
     }
     let k = s.screen.kind().index()
-    if s.cursor[k] >= s.shown[k].len() { return }
+    if s.blank || s.cursor[k] >= s.shown[k].len() { return }
     let i = s.shown[k][s.cursor[k]]
     if k == 0 { update(mut s, .Play { item: i }) } else { s.open_item(i) }
 }

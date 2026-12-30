@@ -13,7 +13,7 @@ pub fn library(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         let g = s.poster_grid()
         rows(s, mut v, "posters", .Posters, w, s.extent(.Posters).0, g.row_h, (count + g.cols - 1) / g.cols) { mut v, r =>
             v.row_ix(r, ui.Box { h: .Fixed(g.row_h), gap: bleed.app.CARD_GAP, pad: ui.Insets { left: 18.0, top: 12.0 } }) { mut v =>
-                for i in r * g.cols..std.num.min((r + 1) * g.cols, count) { card(s, mut v, i, s.shown[k][i], g, s.cursor[k] == i) }
+                for i in r * g.cols..std.num.min((r + 1) * g.cols, count) { card(s, mut v, i, s.shown[k][i], g, !s.blank && s.cursor[k] == i) }
             }
         }
     }

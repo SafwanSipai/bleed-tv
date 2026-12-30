@@ -276,3 +276,25 @@ test "a channel that names its country is hidden with it, though its group names
     update(mut s, .AllCountries { show: true })
     assert listed(s, 0).len() == 3 && s.results.len() == 1 && s.rails[0].len() == 2
 }
+
+test "a source opens with nothing playing or picked, whatever was watched last" {
+    let s = loaded()
+    update(mut s, .Play { item: 1 })
+    let kept = bleed.core.read_saved(std.bytes.of_str(std.json.encode(s.saved)))
+    let t = App { clock: 1_000_000, ms: 1_000_000_000, saved: move kept }
+    t.sources = [bleed.core.Source { id: 5, name: "Home", kind: .Link, address: "http://a/list" }]
+    t.open_source(5, false)
+    t.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(LIST)), account: .None, stale: false })
+    assert t.now is .None && t.blank && played(mut t).len() == 0
+    update(mut t, .Enter)
+    assert t.now is .None
+    update(mut t, .Step { dx: 0, dy: 1 })
+    assert !t.blank && t.now is .None
+    update(mut t, .Enter)
+    assert title(t) == "One"
+}
+
+test "settings from a version that resumed the last channel still load" {
+    let s = bleed.core.read_saved(std.bytes.of_str("{\"prefs\":{\"volume\":40.0,\"resume_channel\":true,\"channel\":9},\"favourites\":[7]}"))
+    assert s.prefs.volume == 40.0 && s.is_favourite(7)
+}

@@ -8,7 +8,7 @@ Bleed plays the M3U playlist or Xtream login you already have. It comes with no 
 
 ## Install
 
-1. Unzip `Bleed-1.2.0-windows-x64.zip` anywhere.
+1. Unzip `Bleed-1.2.1-windows-x64.zip` anywhere.
 2. Run `Bleed.exe`.
 3. Add an Xtream login, a playlist link or an M3U file.
 
@@ -26,6 +26,22 @@ Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encry
 - A filter for long group lists, hidden countries (the globe button), and hidden groups (right-click a group)
 - 4K, HDR and high frame rate streams at the full quality the provider sends; interlaced channels at 50 or 60 frames a second
 - Automatic reconnection when a channel drops
+
+## Performance
+
+Bleed 1.2.0 with a real provider's list of 298,000 channels, movies and series, and a guide of 197,000 programmes:
+
+| | Typical time |
+| --- | --- |
+| Window opens | 0.23 seconds |
+| Saved channel list on screen | 2 seconds |
+| Search all 298,000 names | 5 to 20 ms |
+| Read the 166 MB list | 0.3 seconds |
+| Read the 72 MB TV guide | 0.2 seconds |
+
+With all of that loaded and nothing playing, Bleed used about 300 MB of memory and around 1% of one CPU core or less.
+
+Measured on a Ryzen 7 8845HS laptop with 16 GB of memory and Windows 11, after Bleed had been opened before. List and guide times leave out downloading and decrypting. The search, list and guide timings come from `src/bench.blood`.
 
 ## Keys
 

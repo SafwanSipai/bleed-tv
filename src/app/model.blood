@@ -125,6 +125,9 @@ pub struct App {
     /// Places in `shown[0]` that the guide lists.
     guided: Vec<u64> = []
     cursor: Vec<u64> = [0, 0, 0]
+    /// Nothing is picked yet: a source opens with no channel or title highlighted, so none can be
+    /// started by accident.
+    blank: bool = true
     scroll: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     query: str = ""
     results: Vec<Hit> = []
@@ -266,7 +269,6 @@ pub enum Msg {
     ToggleHardware
     ToggleFullRate
     ToggleClock
-    ToggleResume
     ToggleMotion
     Buffer { secs: u32 }
     ClearHistory

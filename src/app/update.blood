@@ -129,6 +129,7 @@ pub fn App.empty_list(mut s: App) {
     s.leave_mark()
     if s.now is .Some(_) { s.end_recording(); s.now = .None; s.acts.push(.Stop) }
     s.watching = false
+    s.blank = true
     s.before = .None
     s.cat = bleed.core.Catalog {}
     s.epg = bleed.core.Epg {}
@@ -231,11 +232,6 @@ pub fn App.keep_playing(mut s: App, playing: Option<u64>) {
 /// Chooses what a freshly opened source shows first.
 pub fn App.land(mut s: App) {
     if s.cat.count(.Live) == 0 { s.screen = if s.cat.count(.Movie) > 0 { .Movies } else { .Series } }
-    if s.screen != .Live { return }
-    if s.by_id.lookup(s.saved.prefs.channel) is .Some(i) {
-        s.point_at(i)
-        if s.saved.prefs.resume_channel && s.now is .None { s.start(i) }
-    }
 }
 
 pub fn App.ask_guide(mut s: App, fresh: bool) {
@@ -303,13 +299,13 @@ pub fn App.pane(s: App) -> Pane {
 pub fn App.start(mut s: App, i: u32) {
     let it = s.cat.items[i.to_u64()]
     if it.kind == .Series { return }
+    s.blank = false
     s.leave_mark()
     if s.now is .Some(n) { if n.kind == .Live && n.item != i { s.before = .Some(n.item) } }
     let url = s.cat.address(it.kind, s.cat.str_of(it.url))
     s.now = .Some(Now { item: i, kind: it.kind, key: it.id, title: s.item_name(i), url: url.clone() })
     if it.kind == .Live {
         s.saved.visit(it.id)
-        s.saved.prefs.channel = it.id
         s.send(url, 0.0)
     } else { s.send(url, s.saved.resume_at(it.id)) }
     s.point_at(i)

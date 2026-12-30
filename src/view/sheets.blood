@@ -66,7 +66,6 @@ priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     section(mut v, "play", "Playback")
     toggle(mut v, "hw", "Hardware decoding", "Uses the graphics card. Turn off if the picture is broken.", s.saved.prefs.hardware, .ToggleHardware)
     toggle(mut v, "di", "Full frame rate for interlaced TV", "Plays 1080i channels at 50 or 60 frames a second.", s.saved.prefs.full_rate, .ToggleFullRate)
-    toggle(mut v, "rc", "Start with the last channel", "", s.saved.prefs.resume_channel, .ToggleResume)
     setting(mut v, "buf", "Buffer", "Fast changes channel quicker. Safe drops out less.") { mut v =>
         for b in [(2u32, "Fast"), (4u32, "Normal"), (15u32, "Safe")] { chip(mut v, b.1, b.1, s.saved.prefs.buffer == b.0, .Buffer { secs: b.0 }) }
     }
@@ -213,7 +212,7 @@ priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
 }
 
 priv fn about(mut v: ui.View<bleed.app.Msg>) {
-    para(mut v, "a", "Bleed 1.2.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "a", "Bleed 1.2.1 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
     para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
     para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
     v.row("l", ui.Box { gap: 8.0 }) { mut v =>

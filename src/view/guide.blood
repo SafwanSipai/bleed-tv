@@ -52,7 +52,7 @@ priv fn unlisted(mut v: ui.View<bleed.app.Msg>, h: f32) {
 priv fn lane(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, i: u64, at: u64) {
     let item = s.shown[0][at]
     let it = s.cat.items[item.to_u64()]
-    let here = s.cursor[0] == at
+    let here = !s.blank && s.cursor[0] == at
     let name = s.item_name(item)
     v.row_ix(i, ui.Box { h: .Fixed(bleed.app.GUIDE_ROW), align: .Center }) { mut v =>
         let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if here { 0.12 } else { 0.0 })), hover_bg: .Some(ink(0.16)), pressed_bg: .Some(ink(0.24)) })

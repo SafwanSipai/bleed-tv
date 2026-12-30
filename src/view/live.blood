@@ -86,7 +86,7 @@ priv fn channels(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         v.row_ix(i, ui.Box { h: .Fixed(bleed.app.ROW), pad: ui.Insets { left: 3.0, right: 14.0, top: 1.0, bottom: 1.0 } }) { mut v =>
             let item = s.shown[0][i]
             if s.cat.items[item.to_u64()].heading { heading(mut v, bleed.core.heading_text(s.item_name(item))) }
-            else { channel(s, mut v, item, s.cursor[0] == i, "", .Play { item }) }
+            else { channel(s, mut v, item, !s.blank && s.cursor[0] == i, "", .Play { item }) }
         }
     }
 }
@@ -150,7 +150,7 @@ pub fn channel(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, here:
 /// What the chosen channel is showing, set over the lower right of the picture.
 priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let count = s.shown[0].len()
-    if count == 0 || s.w < 940.0 { return }
+    if count == 0 || s.blank || s.w < 940.0 { return }
     let item = s.shown[0][s.cursor[0]]
     let it = s.cat.items[item.to_u64()]
     let lane = s.lane(item)
