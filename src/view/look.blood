@@ -175,9 +175,9 @@ pub fn wheel(mut v: ui.View<bleed.app.Msg>, pane: bleed.app.Pane) {
     v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Wheel { pane, by: dy }), _ => .Pass } }
 }
 
-/// Lets Enter in the text field just drawn act as it does everywhere else.
-pub fn submits(mut v: ui.View<bleed.app.Msg>) {
-    v.on_input_masked(ui.InputMask.of(.Key)) { move e => match e.kind { .Key { key, .. } => if key is .Enter { .Send(.Enter) } else { .Pass }, _ => .Pass } }
+/// Sends `msg` when Enter is pressed in the text field just drawn.
+pub fn submits(mut v: ui.View<bleed.app.Msg>, move msg: bleed.app.Msg) {
+    v.on_input_masked(ui.InputMask.of(.Key)) { move e => match e.kind { .Key { key, .. } => if key is .Enter { .Send(msg.clone()) } else { .Pass }, _ => .Pass } }
 }
 
 /// A list of equal rows of which only those in view exist.

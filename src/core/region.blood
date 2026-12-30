@@ -1,0 +1,259 @@
+/// Reads the country or language a provider wrote into a group's name: "UK| SPORT", "FR - ACTION",
+/// "[DE] Kino", a flag, "TURKISH SERIES", or a name in Arabic script.
+namespace bleed.core
+
+/// A name, the codes providers put in front of a group, and the words a group may start with.
+pub struct Region { name: str, tags: str, words: str }
+
+pub const NO_REGION: u8 = 255
+
+/// In alphabetical order, which is also the order they are listed in. Saved choices keep the name.
+pub const REGIONS: [Region; 105] = [
+    Region { name: "Afghanistan", tags: "ag", words: "afghan" }
+    Region { name: "Africa", tags: "afr af", words: "african" }
+    Region { name: "Albania", tags: "al alb", words: "shqip,albanian" }
+    Region { name: "Algeria", tags: "dz", words: "" }
+    Region { name: "Arabic", tags: "ar ara arab", words: "arab" }
+    Region { name: "Argentina", tags: "arg", words: "" }
+    Region { name: "Armenia", tags: "am arm", words: "armenian" }
+    Region { name: "Asia", tags: "asia as", words: "asian" }
+    Region { name: "Australia", tags: "au aus", words: "" }
+    Region { name: "Austria", tags: "at aut", words: "" }
+    Region { name: "Azerbaijan", tags: "az aze", words: "" }
+    Region { name: "Bahrain", tags: "", words: "" }
+    Region { name: "Bangladesh", tags: "bd bn ban", words: "bangla,bengali" }
+    Region { name: "Belarus", tags: "by", words: "" }
+    Region { name: "Belgium", tags: "be bel", words: "" }
+    Region { name: "Bolivia", tags: "bo bol", words: "" }
+    Region { name: "Bosnia", tags: "ba bh bih", words: "bosnian" }
+    Region { name: "Brazil", tags: "br bra", words: "brasil" }
+    Region { name: "Bulgaria", tags: "bg bul", words: "bulgarian,bulgariya" }
+    Region { name: "Canada", tags: "ca can qc", words: "québec,quebec" }
+    Region { name: "Caribbean", tags: "cr car", words: "haiti" }
+    Region { name: "Chile", tags: "cl chl", words: "" }
+    Region { name: "China", tags: "cn chn", words: "chinese" }
+    Region { name: "Colombia", tags: "co col", words: "" }
+    Region { name: "Croatia", tags: "hr cro", words: "croatian,hrvatska" }
+    Region { name: "Cyprus", tags: "cy cyp", words: "" }
+    Region { name: "Czechia", tags: "cz cs cze", words: "czech" }
+    Region { name: "Denmark", tags: "dk den dnk", words: "danish,dansk,danske" }
+    Region { name: "Ecuador", tags: "ec", words: "" }
+    Region { name: "Egypt", tags: "eg egy", words: "egyptian" }
+    Region { name: "English", tags: "en eng", words: "" }
+    Region { name: "Estonia", tags: "ee est", words: "" }
+    Region { name: "Ex-Yugoslavia", tags: "exyu ex yu", words: "ex yu,ex-yu,exyu,balkan" }
+    Region { name: "Finland", tags: "fi fin", words: "finnish,suomi,suomen" }
+    Region { name: "France", tags: "fr fra", words: "french" }
+    Region { name: "Georgia", tags: "ge geo", words: "" }
+    Region { name: "Germany", tags: "de ger deu", words: "german,deutsch,deutschland" }
+    Region { name: "Greece", tags: "gr gre", words: "greek,ellada" }
+    Region { name: "Hong Kong", tags: "hk", words: "hongkong" }
+    Region { name: "Hungary", tags: "hu hun", words: "hungarian,magyar" }
+    Region { name: "Iceland", tags: "is isl", words: "Íslands,Ísland" }
+    Region { name: "India", tags: "in ind", words: "indian,hindi" }
+    Region { name: "Indonesia", tags: "id idn", words: "" }
+    Region { name: "Iran", tags: "ir irn fa", words: "persian,farsi" }
+    Region { name: "Iraq", tags: "iq irq", words: "" }
+    Region { name: "Ireland", tags: "ie irl", words: "irish" }
+    Region { name: "Israel", tags: "il isr he", words: "hebrew" }
+    Region { name: "Italy", tags: "it ita", words: "italian,italia" }
+    Region { name: "Japan", tags: "jp jpn", words: "japanese" }
+    Region { name: "Jordan", tags: "jo jor", words: "" }
+    Region { name: "Kazakhstan", tags: "kz kaz", words: "" }
+    Region { name: "Kurdish", tags: "ku kur", words: "kurdistan" }
+    Region { name: "Kuwait", tags: "kw kwt", words: "" }
+    Region { name: "Laos", tags: "", words: "" }
+    Region { name: "Latin America", tags: "la lat latam latino", words: "latino,latin,latam" }
+    Region { name: "Latvia", tags: "lv lva", words: "" }
+    Region { name: "Lebanon", tags: "lb lbn", words: "" }
+    Region { name: "Libya", tags: "ly", words: "" }
+    Region { name: "Lithuania", tags: "lt ltu", words: "" }
+    Region { name: "Luxembourg", tags: "lu lux", words: "" }
+    Region { name: "Malaysia", tags: "my mys", words: "" }
+    Region { name: "Malta", tags: "mt mlt", words: "" }
+    Region { name: "Mexico", tags: "mx mex", words: "méxico" }
+    Region { name: "Moldova", tags: "md", words: "" }
+    Region { name: "Montenegro", tags: "me mne cg", words: "" }
+    Region { name: "Morocco", tags: "ma mar", words: "moroccan" }
+    Region { name: "Netherlands", tags: "nl nld ned", words: "dutch,nederland,holland" }
+    Region { name: "New Zealand", tags: "nz nzl", words: "" }
+    Region { name: "Nordic", tags: "nordic scan", words: "scandinavia,scandinavian" }
+    Region { name: "North Macedonia", tags: "mk mkd", words: "macedonia" }
+    Region { name: "Norway", tags: "no nor", words: "norwegian,norsk,norge" }
+    Region { name: "Pakistan", tags: "pk pak", words: "urdu" }
+    Region { name: "Peru", tags: "pe per", words: "" }
+    Region { name: "Philippines", tags: "ph phl", words: "filipino,pinoy" }
+    Region { name: "Poland", tags: "pl pol", words: "polish,polska" }
+    Region { name: "Portugal", tags: "pt por", words: "portuguese" }
+    Region { name: "Portugal/Brazil", tags: "pt/br br/pt", words: "pt/br" }
+    Region { name: "Qatar", tags: "qa qat", words: "" }
+    Region { name: "Romania", tags: "ro rom rou", words: "romanian" }
+    Region { name: "Russia", tags: "ru rus", words: "russian" }
+    Region { name: "Saudi Arabia", tags: "sa ksa", words: "saudi" }
+    Region { name: "Serbia", tags: "rs srb sr", words: "serbian,srbija" }
+    Region { name: "Singapore", tags: "sg sgp", words: "" }
+    Region { name: "Slovakia", tags: "sk svk", words: "slovak" }
+    Region { name: "Slovenia", tags: "si slo svn", words: "slovenian" }
+    Region { name: "Somalia", tags: "so som", words: "somali" }
+    Region { name: "South Africa", tags: "za rsa", words: "" }
+    Region { name: "South Korea", tags: "kr kor", words: "korea,korean" }
+    Region { name: "Spain", tags: "es esp spa", words: "spanish,españa" }
+    Region { name: "Suriname", tags: "su sur", words: "" }
+    Region { name: "Sweden", tags: "se swe", words: "swedish,svensk,svenska" }
+    Region { name: "Switzerland", tags: "ch che sui", words: "swiss" }
+    Region { name: "Syria", tags: "sy syr", words: "" }
+    Region { name: "Taiwan", tags: "tw", words: "" }
+    Region { name: "Thailand", tags: "th tha", words: "thai" }
+    Region { name: "Tunisia", tags: "tn tun", words: "" }
+    Region { name: "Turkey", tags: "tr tur", words: "turkish,türk,türkiye" }
+    Region { name: "Ukraine", tags: "ua ukr", words: "ukrainian" }
+    Region { name: "United Arab Emirates", tags: "ae uae", words: "emirates" }
+    Region { name: "United Kingdom", tags: "uk gb gbr", words: "britain,british" }
+    Region { name: "United States", tags: "us usa", words: "usa" }
+    Region { name: "Uzbekistan", tags: "uz uzb", words: "" }
+    Region { name: "Venezuela", tags: "ve ven", words: "" }
+    Region { name: "Vietnam", tags: "vn vi vnm", words: "vietnamese" }
+    Region { name: "Yemen", tags: "ye yem", words: "" }
+]
+
+/// Codes that providers and the ISO list use for different places, so the words after them decide.
+priv const UNSURE: str = " ma tn sr cg su bh af so ge ag cs "
+
+/// Flags follow the ISO list even where the same letters in text usually mean something else.
+priv const FLAGS: [(str, str); 6] = [("ar", "Argentina"), ("sr", "Suriname"), ("bh", "Bahrain"), ("af", "Afghanistan"), ("la", "Laos"), ("cg", "Africa")]
+
+pub struct RegionIndex { tags: Map<str, u8>, words: Map<str, u8> }
+
+pub fn RegionIndex.new() -> RegionIndex {
+    let x = RegionIndex { tags: Map.new(), words: Map.new() }
+    for i in 0..REGIONS.len() {
+        for t in REGIONS[i].tags.split(" ") { if t.len() > 0 { x.tags.insert(t.clone(), i.to_u8()) } }
+        for w in REGIONS[i].words.split(",") { if w.len() > 0 { x.words.insert(plain_text(w), i.to_u8()) } }
+        x.words.insert(std.text.ascii_lower_str(REGIONS[i].name), i.to_u8())
+    }
+    x
+}
+
+/// The place a group's name tells.
+pub fn RegionIndex.of(x: RegionIndex, name: [u8]) -> u8 {
+    let r = x.tagged(name)
+    if r != NO_REGION { r } else { x.word(name, skip_marks(name, 0)) }
+}
+
+/// The place told by a flag or a code in front. Channel names are read only this far, since their
+/// words are often titles.
+pub fn RegionIndex.tagged(x: RegionIndex, name: [u8]) -> u8 {
+    let i = skip_marks(name, 0)
+    if i >= name.len { return NO_REGION }
+    if flag(name, i) is .Some(code) {
+        for f in FLAGS { if f.0 == code { return x.word(std.bytes.of_str(f.1), 0) } }
+        return x.tags.lookup(code) ?? NO_REGION
+    }
+    let end = i
+    while end < name.len && end - i < 8 && is_tag(name[end]) { end += 1 }
+    // Two rounds, so "4K| UK SPORT" is read past the part that names no place.
+    for round in 0..2u64 {
+        // Past a separator a space is enough, as nothing but a place is expected there.
+        let after = if round == 1 && end < name.len && name[end] == ' ' { end } else { tag_end(name, end) }
+        if after > 0 && end - i >= 2 {
+            let code = std.text.ascii_lower_str(std.text.from_utf8_lossy(name[i..end]))
+            let found = x.tags.lookup(code) ?? NO_REGION
+            if found == NO_REGION && code.contains("/") { found = x.tags.lookup(code.split("/")[0]) ?? NO_REGION }
+            let named = x.word(name, skip_marks(name, after))
+            if named != NO_REGION && (UNSURE.contains(" ${code} ") || (code == "ar" && REGIONS[named.to_u64()].name == "Argentina")) { return named }
+            if found != NO_REGION { return found }
+        }
+        if round == 1 || after == 0 || (name[after - 1] != '|' && name[after - 1] != ':') { break }
+        i = skip_marks(name, after)
+        end = i
+        while end < name.len && end - i < 8 && is_tag(name[end]) { end += 1 }
+    }
+    NO_REGION
+}
+
+/// The place named by the one or two words at `at`, or by their script.
+priv fn RegionIndex.word(x: RegionIndex, name: [u8], at: u64) -> u8 {
+    if at >= name.len { return NO_REGION }
+    let b = name[at]
+    if b >= 0xD8 && b <= 0xDB { return x.words.lookup("arabic") ?? NO_REGION }
+    if b == 0xD6 || b == 0xD7 { return x.words.lookup("hebrew") ?? NO_REGION }
+    if b == 0xCE || b == 0xCF { return x.words.lookup("greek") ?? NO_REGION }
+    let one = at
+    while one < name.len && is_letter(name[one]) { one += 1 }
+    let two = one
+    if two < name.len && (name[two] == ' ' || name[two] == '-') { two += 1; while two < name.len && is_letter(name[two]) { two += 1 } }
+    for end in [two, one] {
+        let w = plain_text(std.text.from_utf8_lossy(name[at..end]))
+        if x.words.lookup(w) is .Some(r) { return r }
+    }
+    NO_REGION
+}
+
+priv fn is_tag(b: u8) -> bool { (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' }
+
+priv fn is_letter(b: u8) -> bool { b >= 128 || b == '/' || std.text.is_ascii_alnum(b) }
+
+/// The place just past the separator that ends a code at `end`; zero when none does. A bare dash
+/// does not count, as in "AL-KASS".
+priv fn tag_end(d: [u8], end: u64) -> u64 {
+    let i = end
+    while i < d.len && d[i] == ' ' { i += 1 }
+    if i >= d.len { return d.len }
+    let b = d[i]
+    if b == '|' || b == ':' || b == ']' || b == ')' || b >= 0xE1 { return i + 1 }
+    if b == '-' && (i > end || (i + 1 < d.len && d[i + 1] == ' ')) { return i + 1 }
+    0
+}
+
+/// Past spaces, punctuation and drawn symbols, but not letters or flags.
+priv fn skip_marks(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len {
+        let b = d[i]
+        if std.text.is_ascii_alnum(b) { break }
+        if b < 128 { i += 1; continue }
+        if b == 0xE2 && i + 2 < d.len { i += 3; continue }
+        if b == 0xEF && i + 2 < d.len && d[i + 1] == 0xB8 { i += 3; continue }
+        if b == 0xF0 && i + 3 < d.len && flag(d, i) is .None { i += 4; continue }
+        // The tail of a separator the caller stepped into.
+        if b >= 0x80 && b < 0xC0 { i += 1; continue }
+        break
+    }
+    i
+}
+
+/// The two letters of a flag emoji, which is a pair of "regional indicator" characters.
+priv fn flag(d: [u8], at: u64) -> Option<str> {
+    if at + 8 > d.len { return .None }
+    let out: Vec<u8> = []
+    for k in [at, at + 4] {
+        if d[k] != 0xF0 || d[k + 1] != 0x9F || d[k + 2] != 0x87 || d[k + 3] < 0xA6 || d[k + 3] > 0xBF { return .None }
+        out.push(d[k + 3] - 0xA6 + 'a')
+    }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+priv const FANCY: str = "ᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵃᵇᶜᵈᵉᶠᵍʰᶦʲᵏˡᵐᵒᵖʳˢᵗᵘᵛʷˣʸ⁰¹²³⁴⁵⁶⁷⁸⁹ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýŁłŚśŞşŠšĞğİıŻżŽžĆćČčĄąĘęŃń"
+priv const PLAIN: str = "abdeghijklmnoprtuvwabcdefghijklmoprstuvwxy0123456789aaaaaaaaaaaacceeeeeeeeiiiiiiiinnoooooooooooouuuuuuuuyyllssssssggiizzzzccccaaeenn"
+
+/// Lower case without accents or raised letters, so "4k" finds "ᵁᴴᴰ ⁴ᴷ" and "espana" finds "ESPAÑA".
+pub fn plain_text(s: str) -> str {
+    let from = [c for c in FANCY.chars()]
+    let to = std.bytes.of_str(PLAIN)
+    let out: str = ""
+    for c in s.chars() {
+        if c >= 65 && c <= 90 { std.text.push_scalar(mut out, c + 32); continue }
+        let at = from.len()
+        if c > 127 && c < 0x2C80 { for i in 0..from.len() { if from[i] == c { at = i; break } } }
+        if at < from.len() { std.text.push_scalar(mut out, to[at].to_u32()) } else { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+/// Whether a group's name, or the place it belongs to, holds every word of `needle`.
+pub fn Catalog.group_matches(c: Catalog, g: Group, needle: str) -> bool {
+    let hay = plain_text(c.str_of(g.name))
+    if g.place != NO_REGION { hay = "${hay} ${plain_text(REGIONS[g.place.to_u64()].name)}" }
+    for w in needle.split(" ") { if w.len() > 0 && !hay.contains(w) { return false } }
+    true
+}

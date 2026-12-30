@@ -18,6 +18,9 @@ pub fn main() -> u8 {
         for q in ["n", "night", "coastline 41", "zzzz"] { time("search for ${q}") { => bleed.core.search(cat, q, .None, 300).len() } }
         let s = bleed.app.App { cat: cat.clone() }
         time("rebuild the channel list") { => s.relist(.Live); s.shown[0].len() }
+        time("filter the groups") { => s.filter = "sport"; s.relist_rails(); s.rails[0].len() }
+        s.filter = ""
+        time("hide or show a country") { => update_country(mut s); s.shown[0].len() }
         s.query = "night"
         s.epg = epg.clone()
         s.lanes = [epg.lane_for(std.bytes.of_str(cat.str_of(it.epg)), std.bytes.of_str(cat.str_of(it.name))) for it in cat.items]
@@ -26,6 +29,8 @@ pub fn main() -> u8 {
     }
     0
 }
+
+priv fn update_country(mut s: bleed.app.App) { bleed.app.update(mut s, .FlipCountry { place: 0 }); s.acts = [] }
 
 /// Prints the median and worst of several rounds; the count shows the work happened.
 priv fn time(name: str, body: || -> u64) needs { std.sys.Clock, std.sys.Stdio } {

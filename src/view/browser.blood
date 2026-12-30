@@ -39,7 +39,7 @@ priv fn titlebar(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
             glyph(mut v, "i", SEARCH, 13.0, ink(SOFT), 20.0)
             let st = v.style(ui.Style { font: ui.Font.sized(13.5, REGULAR), color: .Some(ink(if s.query.len() == 0 { SOFT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.0)), pad: ui.Insets.xy(5.0, 0.0) })
             v.field("q", "Search", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: st }) { move t => .Query(t) }
-            submits(mut v)
+            submits(mut v, .Enter)
             if s.query.len() > 0 { icon_button(mut v, "x", "Clear search", CLOSE, 26.0, 10.0, false, .ClearSearch) }
         }
         gap(mut v, "g", 8.0)

@@ -38,9 +38,21 @@ pub fn Kind.index(k: Kind) -> u64 { match k { .Live => 0, .Movie => 1, .Series =
     added: i64 = 0
     /// A row like "##### SPORT #####" that only titles the channels below it.
     heading: bool = false
+    /// For a channel in a group without a country: the one its own name tells.
+    place: u8 = NO_REGION
 }
 
-@derive(Copy) pub struct Group { name: Span, kind: Kind, count: u32 = 0 }
+@derive(Copy) pub struct Group {
+    name: Span
+    kind: Kind
+    count: u32 = 0
+    /// How many of those are not hidden.
+    open: u32 = 0
+    /// Index into `REGIONS`, or `NO_REGION` when the name tells no country.
+    place: u8 = NO_REGION
+    /// Left out of lists, the guide and search because the user hid it or its country.
+    hidden: bool = false
+}
 
 /// One episode of a playlist show; `show` indexes `Catalog.items`.
 @derive(Copy) pub struct Episode { show: u32, season: u16, number: u16, title: Span, url: Span }
@@ -52,6 +64,8 @@ pub struct Catalog {
     items: Vec<Item> = []
     groups: Vec<Group> = []
     episodes: Vec<Episode> = []
+    /// Which of `REGIONS` are hidden; empty while none has been.
+    away: Vec<bool> = []
     /// The guide address the playlist names, when it names one.
     epg_url: Span = Span {}
     /// Set for an Xtream provider, whose items hold `<stream id>.<extension>` in `url`.
@@ -79,17 +93,34 @@ pub fn Catalog.count(c: Catalog, k: Kind) -> u64 {
     n
 }
 
-/// Call once the catalog is complete: folds the text for search and counts each group.
+/// Call once the catalog is complete: folds the text for search, then counts each group and
+/// finds its country.
 pub fn Catalog.seal(mut c: Catalog) {
     let folded = Vec.with_capacity<u8>(c.text.len())
     for b in c.text { folded.push(std.text.ascii_lower(b)) }
     c.folded = move folded
-    for g in mut c.groups { g.count = 0 }
+    let places = RegionIndex.new()
+    for i in 0..c.groups.len() { c.groups[i].count = 0; c.groups[i].place = places.of(c.bytes(c.groups[i].name)) }
     for i in 0..c.items.len() {
         let g = c.items[i].group.to_u64()
         if c.items[i].kind == .Live && is_heading(c.bytes(c.items[i].name)) { c.items[i].heading = true; continue }
         c.groups[g].count += 1
+        if c.items[i].kind == .Live && c.groups[g].place == NO_REGION { c.items[i].place = places.tagged(c.bytes(c.items[i].name)) }
     }
+}
+
+pub fn Catalog.is_hidden(c: Catalog, it: Item) -> bool {
+    c.groups[it.group.to_u64()].hidden || (it.place != NO_REGION && c.away.len() > 0 && c.away[it.place.to_u64()])
+}
+
+/// The places this catalog has channels or titles for, with how many, in alphabetical order.
+pub fn Catalog.places(c: Catalog) -> Vec<(u8, u64)> {
+    let counts = [0u64 for _r in REGIONS]
+    for g in c.groups { if g.place != NO_REGION { counts[g.place.to_u64()] += g.count.to_u64() } }
+    for it in c.items { if it.place != NO_REGION { counts[it.place.to_u64()] += 1 } }
+    let out: Vec<(u8, u64)> = []
+    for i in 0..counts.len() { if counts[i] > 0 { out.push((i.to_u8(), counts[i])) } }
+    out
 }
 
 priv fn is_rule(b: u8) -> bool { b == '#' || b == '=' || b == '*' || b == '-' || b == '_' || b == '~' || b == '+' || b == '|' }

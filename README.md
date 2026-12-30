@@ -6,7 +6,7 @@ Bleed runs on your PC. It has no account, no ads and no tracking. It connects on
 
 ## Install
 
-1. Unzip `Bleed-1.1.4-windows-x64.zip` anywhere.
+1. Unzip `Bleed-1.2.0-windows-x64.zip` anywhere.
 2. Run `Bleed.exe`.
 3. Add an Xtream login, a playlist link or an M3U file.
 
@@ -20,7 +20,8 @@ Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encry
 - TV guide from XMLTV, with reminders, and replay on channels that support it
 - Search across channels, titles and what is on now and next
 - Recording, mini player, full screen, sleep timer, audio and subtitle tracks
-- Favourites, recently watched, continue watching, hidden groups (right-click a group)
+- Favourites, recently watched, continue watching
+- A filter for long group lists, hidden countries (the globe button), and hidden groups (right-click a group)
 - 4K, HDR and high frame rate streams at the full quality the provider sends; interlaced channels at 50 or 60 frames a second
 - Automatic reconnection when a channel drops
 

@@ -22,11 +22,11 @@ pub fn App.relist(mut s: App, kind: bleed.core.Kind) {
     match s.picks[k] {
         .All => for i in 0..s.cat.items.len() {
             let it = s.cat.items[i]
-            if it.kind == kind && !s.group_hidden(it.group) { out.push(i.to_u32()) }
+            if it.kind == kind && !s.cat.is_hidden(it) { out.push(i.to_u32()) }
         }
         .Group { g } => for i in 0..s.cat.items.len() {
             let it = s.cat.items[i]
-            if it.kind == kind && it.group == g { out.push(i.to_u32()) }
+            if it.kind == kind && it.group == g && !s.cat.is_hidden(it) { out.push(i.to_u32()) }
         }
         .Favourites => for id in s.saved.favourites { push_known(s, id, kind, mut out) }
         .Recent => {
@@ -77,21 +77,52 @@ priv fn push_known(s: App, id: u64, kind: bleed.core.Kind, mut out: Vec<u32>) {
     }
 }
 
-pub fn App.group_hidden(s: App, g: u32) -> bool {
-    if s.saved.hidden.len() == 0 { return false }
-    let gr = s.cat.groups[g.to_u64()]
-    s.saved.is_hidden(gr.kind, s.cat.str_of(gr.name))
-}
-
-/// Groups of a kind that are not hidden, in provider order.
-pub fn App.groups_of(s: App, kind: bleed.core.Kind) -> Vec<u32> {
-    let out: Vec<u32> = []
+/// Applies the hidden groups and countries to the open catalog, and keeps the selection on the
+/// same channel or title where it is still listed.
+pub fn App.rehide(mut s: App) {
+    let away = [s.saved.is_away(r.name) for r in bleed.core.REGIONS]
     for i in 0..s.cat.groups.len() {
         let g = s.cat.groups[i]
-        if g.kind == kind && g.count > 0 && !s.group_hidden(i.to_u32()) { out.push(i.to_u32()) }
+        s.cat.groups[i].hidden = (g.place != bleed.core.NO_REGION && away[g.place.to_u64()]) || s.saved.is_hidden(g.kind, s.cat.str_of(g.name))
     }
-    out
+    s.cat.away = move away
+    for g in mut s.cat.groups { g.open = if g.hidden { 0 } else { g.count } }
+    for it in s.cat.items { if it.place != bleed.core.NO_REGION && !it.heading && s.cat.away[it.place.to_u64()] {
+        let g = it.group.to_u64()
+        if !s.cat.groups[g].hidden { s.cat.groups[g].open -= 1 }
+    } }
+    s.relist_rails()
+    for kind in KINDS {
+        let k = kind.index()
+        let held: Option<u32> = if s.cursor[k] < s.shown[k].len() { .Some(s.shown[k][s.cursor[k]]) } else { .None }
+        if s.picks[k] is .Group { g } { if s.cat.groups[g.to_u64()].open == 0 { s.picks[k] = .All } }
+        s.relist(kind)
+        if held is .Some(i) { if i.to_u64() < s.cat.items.len() { s.point_at(i) } }
+    }
+    for p in [Pane.Groups, .Channels, .GuideRows, .Posters] { s.scroll[p.at()] = s.clamp_scroll(p, s.scroll[p.at()]) }
+    if s.query.len() > 0 { s.search_now() }
 }
+
+/// Rebuilds the side lists, in provider order.
+pub fn App.relist_rails(mut s: App) {
+    let needle = bleed.core.plain_text(s.filter)
+    let out: Vec<Vec<u32>> = [[], [], []]
+    for i in 0..s.cat.groups.len() {
+        let g = s.cat.groups[i]
+        if g.open > 0 && (needle.len() == 0 || s.cat.group_matches(g, needle)) { out[g.kind.index()].push(i.to_u32()) }
+    }
+    s.rails = move out
+}
+
+pub fn App.filter_by(mut s: App, text: str) {
+    if text == s.filter { return }
+    s.filter = text.clone()
+    s.relist_rails()
+    s.scroll[Pane.Groups.at()] = 0.0
+}
+
+/// Rows above the groups: all, favourites and recents. A filter leaves only the groups it found.
+pub fn App.lead(s: App) -> u64 { if s.filter.len() == 0 { 3 } else { 0 } }
 
 /// Forgets the open source's channels along with everything that counts into them.
 pub fn App.empty_list(mut s: App) {
@@ -109,8 +140,10 @@ pub fn App.empty_list(mut s: App) {
     s.detail = .None
     s.prog = .None
     s.query = ""
+    s.filter = ""
+    s.places = []
     s.results = []
-    for k in KINDS { s.relist(k) }
+    s.rehide()
 }
 
 pub fn App.open_source(mut s: App, id: u64, fresh: bool) {
@@ -134,7 +167,12 @@ pub fn App.finish(mut s: App, move d: Done) {
             if source != s.source { return }
             let first = s.cat.items.len() == 0
             let playing: Option<u64> = match s.now { .Some(n) => .Some(s.cat.items[n.item.to_u64()].id), .None => .None }
+            let held: Vec<u64> = []
+            for k in 0..3u64 { if s.cursor[k] < s.shown[k].len() { held.push(s.cat.items[s.shown[k][s.cursor[k]].to_u64()].id) } }
             s.cat = move cat
+            // These places belong to the list just replaced.
+            s.shown = [[], [], []]
+            s.places = s.cat.places()
             s.account = account
             s.loading = stale
             s.form.busy = false
@@ -145,9 +183,9 @@ pub fn App.finish(mut s: App, move d: Done) {
             s.prog = .None
             // Group numbers belong to one catalog, so a group picked before a reload is gone.
             for i in 0..3u64 { if s.picks[i] is .Group { .. } { s.picks[i] = .All } }
-            for k in KINDS { s.relist(k) }
+            s.rehide()
+            for id in held { if s.by_id.lookup(id) is .Some(i) { s.point_at(i) } }
             s.keep_playing(playing)
-            s.search_now()
             if s.sheet != .Settings { s.sheet = .None }
             if first { s.land() }
             s.ask_guide(!stale)
@@ -215,11 +253,13 @@ pub fn App.ask_guide(mut s: App, fresh: bool) {
 
 pub const ROW: f32 = 56.0
 pub const GROUP_ROW: f32 = 36.0
+/// The filter box above the groups.
+pub const FILTER_H: f32 = 44.0
 
 /// Height of a scrolled area and of its content.
 pub fn App.extent(s: App, p: Pane) -> (f32, f32) {
     match p {
-        .Groups => (s.h - TOP - 28.0, (s.groups_of(s.screen.kind()).len() + 3).to_f32() * GROUP_ROW)
+        .Groups => (s.h - TOP - 28.0 - FILTER_H, (s.rails[s.screen.kind().index()].len() + s.lead()).to_f32() * GROUP_ROW)
         .Channels => (s.h - TOP - 28.0, s.shown[0].len().to_f32() * ROW)
         .GuideRows => (s.guide_h(), s.guided.len().to_f32() * GUIDE_ROW)
         .Posters => {
@@ -486,7 +526,7 @@ pub fn App.search_now(mut s: App) {
     if words.len() > 0 && s.query.len() > 2 && s.lanes.len() == s.cat.items.len() {
         let more: u64 = 0
         for i in 0..s.cat.items.len() {
-            if s.lanes[i] == bleed.core.NO_LANE || more >= 60 { continue }
+            if s.lanes[i] == bleed.core.NO_LANE || more >= 60 || s.cat.is_hidden(s.cat.items[i]) { continue }
             let .Some(at) = s.epg.seek(s.lanes[i], s.clock) else { continue }
             for k in 0..2u64 {
                 if at + k >= s.epg.progs.len() { break }

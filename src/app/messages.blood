@@ -18,6 +18,7 @@ pub fn update(mut s: App, move m: Msg) {
         .Tick => s.tick()
         .Nothing | .Focus(_) => ()
         .Go(screen) => {
+            if screen.kind() != s.screen.kind() { s.filter_by("") }
             s.screen = screen
             s.watching = false
             s.query = ""
@@ -36,8 +37,7 @@ pub fn update(mut s: App, move m: Msg) {
         }
         .HideGroup { kind, name } => {
             s.saved.hidden.push(bleed.core.group_key(kind, name))
-            s.picks[kind.index()] = .All
-            s.relist(kind)
+            s.rehide()
             s.offer_undo("${name} is hidden.", .Group)
             s.acts.push(.SaveState)
         }
@@ -54,11 +54,28 @@ pub fn update(mut s: App, move m: Msg) {
                 }
                 .History { recents, marks } => { s.saved.recents = recents; s.saved.marks = marks }
             }
-            for k in KINDS { s.relist(k) }
+            s.rehide()
             s.toast = .None
             s.acts.push(.SaveState)
         }
-        .ShowGroups => { s.saved.hidden = []; for k in 0..3u64 { s.relist(KINDS[k]) }; s.acts.push(.SaveState); s.say("All groups are showing.") }
+        .ShowGroups => { s.saved.hidden = []; s.rehide(); s.acts.push(.SaveState); s.say("All groups are showing.") }
+        .Filter(text) => s.filter_by(text)
+        .PickFirst => {
+            let k = s.screen.kind().index()
+            if s.filter.len() > 0 && s.rails[k].len() > 0 { let g = s.rails[k][0]; update(mut s, .Choose { pick: .Group { g } }) }
+        }
+        .FlipCountry { place } => {
+            let name = bleed.core.REGIONS[place.to_u64()].name.clone()
+            if s.saved.is_away(name) { s.saved.away.retain { x => x != name } } else { s.saved.away.push(name) }
+            s.rehide()
+            s.acts.push(.SaveState)
+        }
+        .AllCountries { show } => {
+            if show { s.saved.away = [] }
+            else { for c in s.places.clone() { let name = bleed.core.REGIONS[c.0.to_u64()].name.clone(); if !s.saved.is_away(name) { s.saved.away.push(name) } } }
+            s.rehide()
+            s.acts.push(.SaveState)
+        }
         .Point { kind, at } => s.cursor[kind.index()] = at
         .Play { item } => {
             if s.cat.items[item.to_u64()].heading { return }
@@ -142,7 +159,7 @@ pub fn update(mut s: App, move m: Msg) {
         .Retry => if s.now is .Some(n) { let u = n.url.clone(); s.send(u, 0.0); s.set_phase(.Opening) } else if s.source != 0 { s.open_source(s.source, true) }
         .OpenMenu(menu) => { s.menu = if s.menu == menu { .None } else { menu }; s.stirred = s.ms }
         .OpenSheet(sheet) => s.open_sheet(sheet)
-        .CloseSheet => { s.sheet = if s.sheet == .Settings || s.sources.len() == 0 { .None } else { .Settings }; s.form = Form {} }
+        .CloseSheet => { s.sheet = if s.sheet == .Settings || s.sheet == .Countries || s.sources.len() == 0 { .None } else { .Settings }; s.form = Form {} }
         .Type { field, text } => {
             s.form.problem = ""
             match field {
@@ -237,6 +254,7 @@ pub fn App.back(mut s: App) {
     else if s.query.len() > 0 { s.query = "" }
     else if s.prog is .Some(_) { s.prog = .None }
     else if s.page is .Some(_) { s.page = .None; s.detail = .None }
+    else if s.filter.len() > 0 { s.filter_by("") }
     else { s.watch() }
 }
 
@@ -274,15 +292,19 @@ priv fn shift(at: u64, by: i64, count: u64) -> u64 {
 /// Moves to the group above or below the chosen one.
 pub fn App.step_group(mut s: App, by: i64) {
     let kind = s.screen.kind()
-    let groups = s.groups_of(kind)
-    let at: u64 = match s.pick() {
-        .All => 0
-        .Favourites => 1
-        .Recent => 2
-        .Group { g } => { let f: u64 = 0; for i in 0..groups.len() { if groups[i] == g { f = i + 3 } }; f }
+    let groups = s.rails[kind.index()].clone()
+    let lead = s.lead()
+    let rows = groups.len() + lead
+    if rows == 0 { return }
+    let at: Option<u64> = match s.pick() {
+        .All => if lead > 0 { .Some(0) } else { .None }
+        .Favourites => if lead > 0 { .Some(1) } else { .None }
+        .Recent => if lead > 0 { .Some(2) } else { .None }
+        .Group { g } => { let f: Option<u64> = .None; for i in 0..groups.len() { if groups[i] == g { f = .Some(i + lead) } }; f }
     }
-    let to = shift(at, by, groups.len() + 3)
-    update(mut s, .Choose { pick: match to { 0 => .All, 1 => .Favourites, 2 => .Recent, _ => .Group { g: groups[to - 3] } } })
+    // With the chosen group filtered out, either way leads to the first one found.
+    let to = match at { .Some(i) => shift(i, by, rows), .None => 0 }
+    update(mut s, .Choose { pick: if to >= lead { .Group { g: groups[to - lead] } } else if to == 0 { .All } else if to == 1 { .Favourites } else { .Recent } })
     s.reveal(.Groups, to)
 }
 

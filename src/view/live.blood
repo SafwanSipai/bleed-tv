@@ -11,25 +11,56 @@ pub fn live(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     }
 }
 
-/// Favourites, recents and the provider's groups.
+/// The filter box, then favourites, recents and the provider's groups.
 pub fn groups(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let kind = s.screen.kind()
-    let list = s.groups_of(kind)
+    let list = s.rails[kind.index()]
+    let lead = s.lead()
     let pick = s.pick()
     let total = 0u64
-    for g in list { total += s.cat.groups[g.to_u64()].count.to_u64() }
+    for g in list { total += s.cat.groups[g.to_u64()].open.to_u64() }
     let view = s.extent(.Groups).0
-    rows(s, mut v, "groups", .Groups, s.side_w(), view, bleed.app.GROUP_ROW, list.len() + 3) { mut v, i =>
-        match i {
-            0 => group_row(mut v, i, ALL, if kind == .Live { "All channels" } else if kind == .Movie { "All movies" } else { "All series" }, total, pick == .All, .Choose { pick: .All })
-            1 => group_row(mut v, i, STAR, "Favourites", 0, pick == .Favourites, .Choose { pick: .Favourites })
-            2 => group_row(mut v, i, HISTORY, if kind == .Live { "Recently watched" } else { "Continue watching" }, 0, pick == .Recent, .Choose { pick: .Recent })
-            _ => {
-                let g = s.cat.groups[list[i - 3].to_u64()]
-                let name = s.cat.str_of(g.name)
-                group_row(mut v, i, "", name, g.count.to_u64(), pick == .Group { g: list[i - 3] }, .Choose { pick: .Group { g: list[i - 3] } })
-                v.on_right_click(.HideGroup { kind, name })
+    v.col("side", ui.Box { w: .Fixed(s.side_w()), h: .Fill }) { mut v =>
+        filter(s, mut v)
+        if list.len() + lead == 0 { unmatched(s, mut v); return }
+        rows(s, mut v, "groups", .Groups, s.side_w(), view, bleed.app.GROUP_ROW, list.len() + lead) { mut v, i =>
+            match i + 3 - lead {
+                0 => group_row(mut v, i, ALL, if kind == .Live { "All channels" } else if kind == .Movie { "All movies" } else { "All series" }, total, pick == .All, .Choose { pick: .All })
+                1 => group_row(mut v, i, STAR, "Favourites", 0, pick == .Favourites, .Choose { pick: .Favourites })
+                2 => group_row(mut v, i, HISTORY, if kind == .Live { "Recently watched" } else { "Continue watching" }, 0, pick == .Recent, .Choose { pick: .Recent })
+                _ => {
+                    let at = list[i - lead]
+                    let g = s.cat.groups[at.to_u64()]
+                    let name = s.cat.str_of(g.name)
+                    group_row(mut v, i, "", name, g.open.to_u64(), pick == .Group { g: at }, .Choose { pick: .Group { g: at } })
+                    v.on_right_click(.HideGroup { kind, name })
+                }
             }
+        }
+    }
+}
+
+priv fn filter(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("filter", ui.Box { h: .Fixed(bleed.app.FILTER_H), gap: 4.0, pad: ui.Insets { left: 7.0, right: 9.0, bottom: 8.0 } }) { mut v =>
+        let box = v.style(ui.Style { bg: .Some(ink(0.08)), radius: 9.0, hover_bg: .Some(ink(0.12)) })
+        v.row("b", ui.Box { style: box, w: .Fill, h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 9.0, right: 4.0 } }) { mut v =>
+            let st = v.style(ui.Style { font: ui.Font.sized(13.5, REGULAR), color: .Some(ink(if s.filter.len() == 0 { SOFT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.0)), pad: ui.Insets.xy(1.0, 0.0) })
+            v.field("q", "Filter groups", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: st }) { move t => .Filter(t) }
+            submits(mut v, .PickFirst)
+            if s.filter.len() > 0 { icon_button(mut v, "x", "Clear filter", CLOSE, 26.0, 10.0, false, .Filter("")) }
+        }
+        icon_button(mut v, "places", "Choose countries", GLOBE, 34.0, 15.0, false, .OpenSheet(.Countries))
+    }
+}
+
+/// The filter found nothing. Hidden countries are a likely reason, so it says when there are some.
+priv fn unmatched(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let w = s.side_w() - 34.0
+    v.col("none", ui.Box { pad: ui.Insets { left: 17.0, top: 6.0 }, gap: 10.0 }) { mut v =>
+        text(mut v, "h", "No group matches", 13.5, SEMIBOLD, ink(STRONG), .Fixed(w), 19.0)
+        if s.saved.away.len() > 0 {
+            prose(mut v, "l", "Hidden countries are left out.", 12.5, ink(SOFT), w, 17.0, 3.0)
+            button(mut v, "c", "Countries", GLOBE, .Quiet, .OpenSheet(.Countries))
         }
     }
 }
@@ -70,6 +101,7 @@ pub fn nothing(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, w: f32) {
     let (head, line) = match s.pick() {
         .Favourites => ("No favourites yet", "Press S while watching, or the star next to a title.")
         .Recent => if s.screen.kind() == .Live { ("Nothing watched yet", "Channels you watch are listed here.") } else { ("Nothing to continue", "Titles you stop part way through are listed here.") }
+        .All => ("Everything here is hidden", "The globe button next to the filter chooses which countries show.")
         _ => ("This list is empty", "Choose another group.")
     }
     v.col("nothing", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>

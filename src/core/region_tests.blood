@@ -1,0 +1,32 @@
+namespace bleed.core
+
+priv fn place(name: str) -> str {
+    let r = RegionIndex.new().of(std.bytes.of_str(name))
+    if r == NO_REGION { "" } else { REGIONS[r.to_u64()].name.clone() }
+}
+
+test "a group's country is read from codes, flags, words and script" {
+    for k in [
+        ("UK| SPORT ᴴᴰ", "United Kingdom"), ("UK: Sport", "United Kingdom"), ("[DE] Kino", "Germany"), ("|FR| CINEMA", "France"), ("┃IT┃ NEWS", "Italy"), ("FR - ACTION", "France")
+        ("UK", "United Kingdom"), ("SE ᴴᴰ", "Sweden"), ("🇬🇧 Sports", "United Kingdom"), ("🇦🇷 Deportes", "Argentina"), ("4K| UK SPORT", "United Kingdom")
+        ("PT/BR - FILMES", "Portugal/Brazil"), ("PT/BR NETFLIX", "Portugal/Brazil"), ("TURKISH ATV SERIES", "Turkey"), ("South Africa Series", "South Africa"), ("AFRICA SERIES", "Africa")
+        ("ESPAÑA NETFLIX", "Spain"), ("ÍSLANDS SERIES", "Iceland"), ("مسلسلات عربية", "Arabic"), ("HINDI TV SHOWS", "India"), ("EXYU| 24/7", "Ex-Yugoslavia")
+    ] { assert place(k.0) == k.1 }
+}
+
+test "codes that mean two places go by the words after them" {
+    for k in [
+        ("MA| MALTA VIP", "Malta"), ("MA| MOROCCO", "Morocco"), ("MA| SPORT", "Morocco"), ("TN| TAIWAN HD/4K", "Taiwan"), ("SR| SERBIA", "Serbia"), ("BH| BOSNIA", "Bosnia")
+        ("AR| ARGENTINA ᴿᴬᵂ", "Argentina"), ("AR| LEBANON 4K ▶ لبنان", "Arabic"), ("ASIA| UK", "Asia"), ("DE| SKY SPORT AUSTRIA", "Germany")
+    ] { assert place(k.0) == k.1 }
+}
+
+test "names without a country are left alone" {
+    for n in ["", "|", "4K| RELAX", "NETFLIX KIDS", "AL-KASS", "IN CINEMA", "NO LIMIT", "It's Comedy", "Sports", "TS| TENNIS LIVE", "VIP", "24/7", "SKY - CINEMA", "Germanys"] { assert place(n) == "" }
+}
+
+test "the group filter ignores case, accents and raised letters, and knows the country" {
+    let c = parse_m3u(std.bytes.of_str("#EXTINF:-1 group-title=\"FR| GÉNÉRAL ⁴ᴷ\",A\nhttp://a/1\n"))
+    for w in ["general", "4k", "france", "gen 4K", " fr  general ", ""] { assert c.group_matches(c.groups[0], plain_text(w)) }
+    for w in ["germany", "general hd"] { assert !c.group_matches(c.groups[0], plain_text(w)) }
+}

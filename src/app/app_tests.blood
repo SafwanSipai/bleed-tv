@@ -182,3 +182,97 @@ test "headings are never tuned to, and the guide lists only channels with progra
     s.relist_guide()
     assert s.guided == [3u64]
 }
+
+priv const WORLD: str = "#EXTM3U\n#EXTINF:-1 tvg-chno=\"1\" group-title=\"UK| NEWS\",Alpha\nhttp://a/1.ts\n#EXTINF:-1 group-title=\"FR| SPORT\",Beta\nhttp://a/2.ts\n#EXTINF:-1 group-title=\"UK| SPORT ⁴ᴷ\",Gamma\nhttp://a/3.ts\n#EXTINF:-1 group-title=\"Radio\",Delta\nhttp://a/4.ts\n#EXTINF:-1 group-title=\"FRANCE CINEMA\",Kestrel\nhttp://a/movie/u/p/9.mkv\n"
+
+priv fn world() -> App {
+    let s = loaded()
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(WORLD)), account: .None, stale: false })
+    s
+}
+
+priv fn listed(s: App, kind: u64) -> Vec<str> { [s.item_name(i) for i in s.shown[kind]] }
+
+priv fn at(name: str) -> u8 {
+    for i in 0..bleed.core.REGIONS.len() { if bleed.core.REGIONS[i].name == name { return i.to_u8() } }
+    bleed.core.NO_REGION
+}
+
+test "hiding a country takes its groups out of every list and search, and showing it brings them back" {
+    let s = world()
+    assert s.places == [(at("France"), 2u64), (at("United Kingdom"), 2u64)]
+    update(mut s, .Point { kind: .Live, at: 2 })
+    update(mut s, .FlipCountry { place: at("France") })
+    assert listed(s, 0) == ["Alpha", "Gamma", "Delta"] && listed(s, 1).len() == 0 && s.guided.len() == 3
+    assert s.item_name(s.shown[0][s.cursor[0]]) == "Gamma"
+    update(mut s, .Query("beta"))
+    assert s.results.len() == 0
+    update(mut s, .FlipCountry { place: at("France") })
+    assert listed(s, 0).len() == 4 && listed(s, 1) == ["Kestrel"] && s.results.len() == 1
+}
+
+test "hide all leaves groups that name no country, and survives a refresh and a restart" {
+    let s = world()
+    update(mut s, .Choose { pick: .Group { g: 0 } })
+    update(mut s, .AllCountries { show: false })
+    assert s.pick() == .All && listed(s, 0) == ["Delta"]
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(WORLD)), account: .None, stale: false })
+    assert listed(s, 0) == ["Delta"]
+    assert bleed.core.read_saved(std.bytes.of_str(std.json.encode(s.saved))).away.len() == 2
+    update(mut s, .AllCountries { show: true })
+    assert listed(s, 0).len() == 4
+}
+
+test "a hidden group stays hidden when its country is shown again" {
+    let s = world()
+    update(mut s, .HideGroup { kind: .Live, name: "FR| SPORT" })
+    update(mut s, .FlipCountry { place: at("France") })
+    update(mut s, .FlipCountry { place: at("France") })
+    assert listed(s, 0) == ["Alpha", "Gamma", "Delta"] && listed(s, 1).len() == 1
+    update(mut s, .Undo)
+    assert listed(s, 0).len() == 4
+}
+
+test "the filter narrows the groups, Enter opens the first, and Escape clears it" {
+    let s = world()
+    update(mut s, .Filter("sport"))
+    assert s.rails[0] == [1u32, 2u32] && s.lead() == 0
+    update(mut s, .PickFirst)
+    assert listed(s, 0) == ["Beta"]
+    update(mut s, .Step { dx: 1, dy: 0 })
+    assert listed(s, 0) == ["Gamma"]
+    update(mut s, .Filter("kingdom 4k"))
+    assert s.rails[0] == [2u32]
+    update(mut s, .Filter("zzz"))
+    update(mut s, .PickFirst)
+    update(mut s, .Step { dx: 1, dy: 0 })
+    assert listed(s, 0) == ["Gamma"]
+    update(mut s, .Back)
+    assert s.filter == "" && s.rails[0].len() == 4
+    update(mut s, .Filter("uk"))
+    update(mut s, .Go(.Movies))
+    assert s.filter == "" && s.rails[1].len() == 1
+}
+
+test "a refresh keeps the selection on the same channel" {
+    let s = world()
+    update(mut s, .Point { kind: .Live, at: 2 })
+    let moved = "#EXTM3U\n#EXTINF:-1 group-title=\"Radio\",Zero\nhttp://a/0.ts\n#EXTINF:-1 group-title=\"FR| SPORT\",Beta\nhttp://a/2.ts\n#EXTINF:-1 group-title=\"Radio\",One\nhttp://a/8.ts\n#EXTINF:-1 group-title=\"UK| SPORT ⁴ᴷ\",Gamma\nhttp://a/3.ts\n"
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(moved)), account: .None, stale: false })
+    assert s.item_name(s.shown[0][s.cursor[0]]) == "Gamma"
+}
+
+test "a channel that names its country is hidden with it, though its group names none" {
+    let s = loaded()
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str("#EXTINF:-1 group-title=\"Sport\",FR: One\nhttp://a/1\n#EXTINF:-1 group-title=\"Sport\",UK: Two\nhttp://a/2\n#EXTINF:-1 group-title=\"Sport\",Turkish Oil\nhttp://a/3\n#EXTINF:-1 group-title=\"News\",FR: Four\nhttp://a/4\n")), account: .None, stale: false })
+    assert s.places == [(at("France"), 2u64), (at("United Kingdom"), 1u64)]
+    update(mut s, .Choose { pick: .Group { g: 1 } })
+    update(mut s, .FlipCountry { place: at("France") })
+    assert s.pick() == .All && listed(s, 0) == ["UK: Two", "Turkish Oil"] && s.rails[0] == [0u32] && s.cat.groups[0].open == 2
+    update(mut s, .Choose { pick: .Group { g: 0 } })
+    assert listed(s, 0).len() == 2
+    update(mut s, .Query("four"))
+    assert s.results.len() == 0
+    update(mut s, .AllCountries { show: true })
+    assert listed(s, 0).len() == 3 && s.results.len() == 1 && s.rails[0].len() == 2
+}

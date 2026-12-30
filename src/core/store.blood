@@ -60,6 +60,8 @@ namespace bleed.core
     marks: Vec<Mark> = []
     /// `<kind>:<group name>` of every group hidden from the list.
     hidden: Vec<str> = []
+    /// Names from `REGIONS` whose groups are hidden, in every source.
+    away: Vec<str> = []
     reminders: Vec<Reminder> = []
 }
 
@@ -118,6 +120,11 @@ pub fn Saved.is_hidden(s: Saved, kind: Kind, name: str) -> bool {
     if s.hidden.len() == 0 { return false }
     let k = group_key(kind, name)
     for h in s.hidden { if h == k { return true } }
+    false
+}
+
+pub fn Saved.is_away(s: Saved, name: str) -> bool {
+    for a in s.away { if a == name { return true } }
     false
 }
 

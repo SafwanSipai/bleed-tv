@@ -62,7 +62,7 @@ pub fn search(c: Catalog, query: str, kind: Option<Kind>, limit: u64) -> Vec<u32
     if needles.len() == 0 { return [] }
     for i in 0..c.items.len() {
         let it = c.items[i]
-        if it.heading { continue }
+        if it.heading || c.is_hidden(it) { continue }
         if kind is .Some(k) { if it.kind != k { continue } }
         let s = score(c.folded.view_range(it.name.at.to_u64(), it.name.at.to_u64() + it.name.len.to_u64()), needles)
         if s > 0 { hits.push(Hit { item: i.to_u32(), score: s }) }

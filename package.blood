@@ -1,6 +1,6 @@
 Package {
     name: "bleed"
-    version: "1.1.4"
+    version: "1.2.0"
     entry: "bleed.main"
     src: "src"
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }, Dep { name: "motion", source: .Blood }, Dep { name: "image", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }, Dep { name: "color", source: .Blood }, Dep { name: "fuzzy", source: .Blood }]

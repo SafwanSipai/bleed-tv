@@ -20,7 +20,7 @@ pub fn Pane.at(p: Pane) -> u64 {
     match p { .Groups => 0, .Channels => 1, .GuideRows => 2, .Posters => 3, .Parts => 4, .Results => 5, .Days => 6, .Tracks => 7 }
 }
 
-@derive(Copy, Eq, Show) pub enum Sheet { None, Settings, AddLink, AddXtream, EditSource { id: u64 }, Shortcuts, About }
+@derive(Copy, Eq, Show) pub enum Sheet { None, Settings, AddLink, AddXtream, EditSource { id: u64 }, Countries, Shortcuts, About }
 
 @derive(Copy, Eq, Show) pub enum Menu { None, Audio, Subtitles, Speed, Picture, Sleep, Sources }
 
@@ -116,6 +116,12 @@ pub struct App {
     picks: Vec<Pick> = [.All, .All, .All]
     /// Item indices on show, per kind.
     shown: Vec<Vec<u32>> = [[], [], []]
+    /// Groups in the side list, per kind: neither hidden nor filtered out.
+    rails: Vec<Vec<u32>> = [[], [], []]
+    /// Countries the open source has something for, and how much.
+    places: Vec<(u8, u64)> = []
+    /// What is typed over the side list.
+    filter: str = ""
     /// Places in `shown[0]` that the guide lists.
     guided: Vec<u64> = []
     cursor: Vec<u64> = [0, 0, 0]
@@ -195,6 +201,12 @@ pub enum Msg {
     Choose { pick: Pick }
     HideGroup { kind: bleed.core.Kind, name: str }
     ShowGroups
+    Filter(str)
+    /// Opens the first group the filter found.
+    PickFirst
+    /// Hides or shows every group of one place from `REGIONS`.
+    FlipCountry { place: u8 }
+    AllCountries { show: bool }
     Point { kind: bleed.core.Kind, at: u64 }
     Play { item: u32 }
     PlayPart { at: u32 }

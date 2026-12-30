@@ -3,13 +3,13 @@ namespace bleed.view
 
 pub fn sheets(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, t: f32) {
     let scrim = v.style(ui.Style { bg: .Some(veil(0.62 * t)), overlay: true })
-    let h = std.num.min(s.h - 60.0, match s.sheet { .Settings => 640.0, .Shortcuts => 560.0, .About => 420.0, .AddXtream => 446.0, .EditSource { id } => if is_login(s, id) { 590.0 } else { 426.0 }, _ => 304.0 } + if s.form.problem.len() > 0 { 27.0 } else { 0.0 })
+    let h = std.num.min(s.h - 60.0, match s.sheet { .Settings | .Countries => 640.0, .Shortcuts => 560.0, .About => 420.0, .AddXtream => 446.0, .EditSource { id } => if is_login(s, id) { 590.0 } else { 426.0 }, _ => 304.0 } + if s.form.problem.len() > 0 { 27.0 } else { 0.0 })
     v.col("scrim", ui.Box { style: scrim, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         // A sheet covers the window, which switches off the keys declared at the root.
         v.key(.Escape, ui.Mods {}, .Back)
         v.key(.F { n: 11 }, ui.Mods {}, .Fullscreen)
         let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(24, 24, 27, 1.0)), radius: 20.0, border_w: 1.0, border: .Some(ink(0.09)), clip_children: true, shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.6, scale: 0.97 + 0.03 * t, opacity: t, group_opacity: true })
-        v.col("sheet", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, 620.0)), h: .Fixed(h) }) { mut v =>
+        v.col("sheet", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, if s.sheet == .Countries { 700.0 } else { 620.0 })), h: .Fixed(h) }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets { left: 28.0, right: 16.0 } }) { mut v =>
                 text(mut v, "t", title(s), 20.0, SEMIBOLD, ink(1.0), .Fill, 28.0)
                 icon_button(mut v, "x", "Close", CLOSE, 34.0, 12.0, false, .CloseSheet)
@@ -17,6 +17,7 @@ pub fn sheets(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, t: f32) {
             v.scroll("s", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 28.0, right: 28.0, bottom: 26.0 } }) { mut v => match s.sheet {
                 .Settings => settings(s, mut v)
                 .AddLink | .AddXtream | .EditSource { .. } => form(s, mut v)
+                .Countries => countries(s, mut v)
                 .Shortcuts => shortcuts(mut v)
                 .About => about(mut v)
                 .None => ()
@@ -34,7 +35,7 @@ priv fn is_login(s: bleed.app.App, id: u64) -> bool {
 }
 
 priv fn title(s: bleed.app.App) -> str {
-    match s.sheet { .Settings => "Settings", .AddLink => "Add a playlist link", .AddXtream => "Add an Xtream login", .EditSource { .. } => "Edit source", .Shortcuts => "Keyboard shortcuts", .About => "About Bleed", .None => "" }
+    match s.sheet { .Settings => "Settings", .AddLink => "Add a playlist link", .AddXtream => "Add an Xtream login", .EditSource { .. } => "Edit source", .Countries => "Countries", .Shortcuts => "Keyboard shortcuts", .About => "About Bleed", .None => "" }
 }
 
 priv fn section(mut v: ui.View<bleed.app.Msg>, key: str, name: str) {
@@ -73,6 +74,7 @@ priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     toggle(mut v, "clk", "24-hour clock", "", s.saved.prefs.clock24, .ToggleClock)
     toggle(mut v, "mot", "Reduce motion", "", s.saved.prefs.reduce_motion, .ToggleMotion)
     v.row("ib", ui.Box { gap: 8.0 }) { mut v =>
+        if s.cat.items.len() > 0 { button(mut v, "co", "Choose countries", "", .Quiet, .OpenSheet(.Countries)) }
         if s.saved.hidden.len() > 0 { button(mut v, "sh", "Show hidden groups", "", .Quiet, .ShowGroups) }
         button(mut v, "ch", "Clear watch history", "", .Danger, .ClearHistory)
     }
@@ -81,6 +83,45 @@ priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         button(mut v, "k", "Keyboard shortcuts", "", .Quiet, .OpenSheet(.Shortcuts))
         button(mut v, "a", "About Bleed", "", .Quiet, .OpenSheet(.About))
     }
+}
+
+priv const ACROSS: u64 = 3
+
+/// Every country the source's group names mention, ticked while it shows.
+priv fn countries(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let list = s.places
+    if list.len() == 0 { para(mut v, "none", "The names from this source do not say which country they belong to. Right-click a group to hide it.", 40.0); return }
+    para(mut v, "what", "Untick a country or language to hide it everywhere: Live, the guide, Movies, Series and search. Favourites stay. Anything that names no country still shows.", 40.0)
+    v.row("all", ui.Box { gap: 8.0, pad: ui.Insets { bottom: 6.0 } }) { mut v =>
+        button(mut v, "h", "Hide all", "", .Quiet, .AllCountries { show: false })
+        button(mut v, "s", "Show all", "", .Quiet, .AllCountries { show: true })
+    }
+    v.col("grid", ui.Box {}) { mut v =>
+        for r in 0..(list.len() + ACROSS - 1) / ACROSS {
+            v.row_ix(r, ui.Box { h: .Fixed(38.0), gap: 4.0 }) { mut v =>
+                for k in 0..ACROSS {
+                    let i = r * ACROSS + k
+                    v.col("c${k}", ui.Box { w: .Fill }) { mut v => if i < list.len() { country(s, mut v, list[i].0, list[i].1) } }
+                }
+            }
+        }
+    }
+}
+
+priv fn country(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, place: u8, count: u64) {
+    let name = bleed.core.REGIONS[place.to_u64()].name.clone()
+    let on = !s.saved.is_away(name)
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0.0)), hover_bg: .Some(ink(0.1)), pressed_bg: .Some(ink(0.2)) })
+    let tick = v.style(ui.Style { radius: 5.0, bg: .Some(ink(if on { 0.94 } else { 0.0 })), border_w: 1.0, border: .Some(ink(if on { 0.94 } else { 0.4 })) })
+    v.row("r", ui.Box { style: st, h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
+        v.row("t", ui.Box { style: tick, w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v => if on { glyph(mut v, "i", CHECK, 10.0, soot(0.95), 16.0) } }
+        gap(mut v, "g", 9.0)
+        text(mut v, "n", name, 13.5, if on { MEDIUM } else { REGULAR }, ink(if on { STRONG } else { SOFT }), .Fill, 19.0)
+        text_right(mut v, "c", "${count}", 11.5, REGULAR, ink(FAINT), .Fixed(38.0), 16.0)
+    }
+    v.on_click(.FlipCountry { place })
+    v.describe_switch(on)
+    v.describe_label(name)
 }
 
 priv fn source_line(s: bleed.app.App, x: bleed.core.Source) -> str {
@@ -151,7 +192,7 @@ priv fn input(mut v: ui.View<bleed.app.Msg>, key: str, label: str, hint: str, va
         text(mut v, "l", label, 12.5, MEDIUM, ink(SOFT), .Fill, 18.0)
         let st = v.style(ui.Style { font: ui.Font.sized(14.0, REGULAR), color: .Some(ink(if value.len() == 0 { FAINT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.08)), radius: 10.0, border_w: 1.0, border: .Some(ink(0.08)), pressed_border: .Some(ink(0.5)), pad: ui.Insets.xy(12.0, 0.0) })
         v.field("f", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), style: st }) { move t => .Type { field, text: t } }
-        submits(mut v)
+        submits(mut v, .Enter)
     }
 }
 
@@ -172,7 +213,7 @@ priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
 }
 
 priv fn about(mut v: ui.View<bleed.app.Msg>) {
-    para(mut v, "a", "Bleed 1.1.4 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "a", "Bleed 1.2.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
     para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
     para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
     v.row("l", ui.Box { gap: 8.0 }) { mut v =>
