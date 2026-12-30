@@ -1,8 +1,10 @@
+<img src="assets/bleed.png" width="128" alt="Bleed icon: a lowercase b with the letters tv cut out of it, dripping red">
+
 # Bleed
 
-A free TV player for Windows. It plays the playlist or Xtream login you already have. It comes with no channels.
+An extremely fast, lightweight IPTV player for Windows. No account, no ads, no tracking.
 
-Bleed runs on your PC. It has no account, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name.
+Bleed plays the M3U playlist or Xtream login you already have. It comes with no channels, so you'll need to bring your own. Everything runs locally on your PC.
 
 ## Install
 
@@ -61,6 +63,8 @@ bash tools/release.sh                             # makes the zip in dist/
 
 `tools/mock.py` is a pretend provider for testing. `tools/quality.py` compares player settings on a video file. Set `BLEED_HOME` to keep a test run's files in their own folder, and `BLEED_SILENT=1` to send no sound to the speakers.
 
-## Licences
+## Licence
 
-Video is played by mpv and FFmpeg under the LGPL. See `licences/`.
+Bleed is free under the [MIT licence](LICENSE).
+
+Video is played by mpv and FFmpeg under the LGPL. The licences of everything bundled with Bleed are in `licences/`.
