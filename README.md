@@ -6,9 +6,11 @@ An extremely fast, lightweight IPTV player for Windows. No account, no ads, no t
 
 Bleed plays the M3U playlist or Xtream login you already have. It comes with no channels, so you'll need to bring your own. Everything runs locally on your PC.
 
+![Live TV in Bleed: groups and channels on the left, the playing channel behind them, and a card showing what is on now and next](assets/screenshots/live.png)
+
 ## Install
 
-1. Unzip `Bleed-1.2.1-windows-x64.zip` anywhere.
+1. Download the zip from the [latest release](https://github.com/SafwanSipai/bleed-tv/releases/latest) and unzip it anywhere.
 2. Run `Bleed.exe`.
 3. Add an Xtream login, a playlist link or an M3U file.
 
@@ -26,6 +28,12 @@ Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encry
 - A filter for long group lists, hidden countries (the globe button), and hidden groups (right-click a group)
 - 4K, HDR and high frame rate streams at the full quality the provider sends; interlaced channels at 50 or 60 frames a second
 - Automatic reconnection when a channel drops
+
+| Player | Guide | Movies |
+| --- | --- | --- |
+| [![The player with its controls showing](assets/screenshots/player.png)](assets/screenshots/player.png) | [![The TV guide as a timeline of channels](assets/screenshots/guide.png)](assets/screenshots/guide.png) | [![Movies as a wall of posters](assets/screenshots/movies.png)](assets/screenshots/movies.png) |
+
+The channels, titles and artwork in these pictures are made up.
 
 ## Performance
 
