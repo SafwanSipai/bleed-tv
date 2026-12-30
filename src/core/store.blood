@@ -1,0 +1,130 @@
+/// What Bleed remembers between runs. Everything lives in one folder on this computer.
+namespace bleed.core
+
+@derive(Copy, Eq, Show, std.Json) pub enum SourceKind { Link, File, Xtream }
+
+@derive(Show, std.Json) pub struct Source {
+    id: u64
+    name: str
+    kind: SourceKind
+    /// The playlist address, the file path, or the panel address.
+    address: str
+    user: str = ""
+    pass: str = ""
+    /// A guide address that replaces the one the provider names.
+    guide: str = ""
+    /// Sent as the user agent; some providers only answer to a player they know.
+    agent: str = ""
+}
+
+/// Where a movie or episode was left.
+@derive(Show, std.Json) pub struct Mark {
+    /// `play_key` of the movie or episode.
+    id: u64
+    /// The catalog item it belongs to: the movie itself, or the show.
+    item: u64
+    title: str
+    pos: f64
+    dur: f64
+    at: i64
+    done: bool = false
+}
+
+@derive(Show, std.Json) pub struct Reminder { item: u64, start: i64, title: str, channel: str }
+
+@derive(Copy, Eq, Show, std.Json) pub enum Fit { Contain, Cover, Stretch }
+
+@derive(Copy, Eq, Show, std.Json) pub struct Prefs {
+    volume: f64 = 100.0
+    muted: bool = false
+    hardware: bool = true
+    /// Seconds of stream kept ready; more survives a poor connection, less starts sooner.
+    buffer: u32 = 4
+    deinterlace: bool = false
+    clock24: bool = true
+    fit: Fit = .Contain
+    resume_channel: bool = true
+    reduce_motion: bool = false
+    source: u64 = 0
+    channel: u64 = 0
+    w: f32 = 1280.0
+    h: f32 = 720.0
+    maximised: bool = false
+}
+
+@derive(Show, std.Json) pub struct Saved {
+    prefs: Prefs = Prefs {}
+    favourites: Vec<u64> = []
+    recents: Vec<u64> = []
+    marks: Vec<Mark> = []
+    /// `<kind>:<group name>` of every group hidden from the list.
+    hidden: Vec<str> = []
+    reminders: Vec<Reminder> = []
+}
+
+priv const RECENT_MAX: u64 = 60
+priv const MARK_MAX: u64 = 400
+
+/// Saved state must never stop the app from starting, so unreadable text means a fresh start.
+pub fn read_saved(json: [u8]) -> Saved { std.json.decode_bytes<Saved>(json) catch { std.json.Bad { .. } => Saved {} } }
+
+pub fn read_sources(json: [u8]) -> Vec<Source> { std.json.decode_bytes<Vec<Source>>(json) catch { std.json.Bad { .. } => [] } }
+
+pub fn Saved.is_favourite(s: Saved, id: u64) -> bool { index_u64(s.favourites, id) is .Some(_) }
+
+/// Returns whether the item is a favourite afterwards.
+pub fn Saved.flip_favourite(mut s: Saved, id: u64) -> bool {
+    if s.is_favourite(id) { s.favourites.retain { x => x != id }; return false }
+    s.favourites.push(id)
+    true
+}
+
+pub fn Saved.visit(mut s: Saved, id: u64) {
+    s.recents.retain { x => x != id }
+    s.recents.insert(0, id) catch { std.NotFound { .. } => () }
+    if s.recents.len() > RECENT_MAX { s.recents.truncate(RECENT_MAX) }
+}
+
+pub fn index_u64(v: Vec<u64>, x: u64) -> Option<u64> {
+    for i in 0..v.len() { if v[i] == x { return .Some(i) } }
+    .None
+}
+
+/// Records a position. Under a minute in is not worth resuming; the last stretch is credits.
+pub fn Saved.mark(mut s: Saved, move m: Mark) {
+    let id = m.id
+    s.marks.retain { x => x.id != id }
+    if m.dur <= 0.0 { return }
+    m.done = m.pos > m.dur * 0.94
+    if m.pos < 60.0 && !m.done { return }
+    s.marks.insert(0, move m) catch { std.NotFound { .. } => () }
+    if s.marks.len() > MARK_MAX { s.marks.truncate(MARK_MAX) }
+}
+
+pub fn Saved.mark_at(s: Saved, id: u64) -> Option<u64> {
+    for i in 0..s.marks.len() { if s.marks[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Seconds to resume from; zero to start over.
+pub fn Saved.resume_at(s: Saved, id: u64) -> f64 {
+    match s.mark_at(id) { .Some(i) => if s.marks[i].done { 0.0 } else { s.marks[i].pos }, .None => 0.0 }
+}
+
+pub fn group_key(kind: Kind, name: str) -> str { "${kind.index()}:${name}" }
+
+pub fn Saved.is_hidden(s: Saved, kind: Kind, name: str) -> bool {
+    if s.hidden.len() == 0 { return false }
+    let k = group_key(kind, name)
+    for h in s.hidden { if h == k { return true } }
+    false
+}
+
+/// Ties an entry to its source, since two panels both number their streams from one.
+pub fn play_key(source: u64, id: u64) -> u64 {
+    let a: Vec<u8> = []
+    a.push_u64_le(source)
+    let b: Vec<u8> = []
+    b.push_u64_le(id)
+    stable_id(a, b)
+}

@@ -1,0 +1,176 @@
+/// The mpv player: one handle that draws into a child window behind the interface.
+namespace bleed.win
+
+pub shareable extern service Mpv {
+    fn create() -> u64 = "mpv_create"
+    fn initialize(h: u64) -> i32 = "mpv_initialize"
+    fn terminate(h: u64) = "mpv_terminate_destroy"
+    fn set_option(h: u64, @ptr name: [u8], @ptr value: [u8]) -> i32 = "mpv_set_option_string"
+    fn set_text(h: u64, @ptr name: [u8], @ptr value: [u8]) -> i32 = "mpv_set_property_string"
+    fn get_text(h: u64, @ptr name: [u8]) -> u64 = "mpv_get_property_string"
+    fn get_f64(h: u64, @ptr name: [u8], format: i32, mut out: f64) -> i32 = "mpv_get_property"
+    fn get_i64(h: u64, @ptr name: [u8], format: i32, mut out: i64) -> i32 = "mpv_get_property"
+    fn get_flag(h: u64, @ptr name: [u8], format: i32, mut out: i32) -> i32 = "mpv_get_property"
+    fn command(h: u64, reply: u64, @ptr args: [u64]) -> i32 = "mpv_command_async"
+    fn wait_event(h: u64, timeout: f64) -> u64 = "mpv_wait_event"
+    fn free(p: u64) = "mpv_free"
+}
+
+@derive(Copy) pub struct Player { h: u64 = 0, child: u64 = 0 }
+
+@derive(Copy, Eq, Show) pub enum PlayerEvent {
+    /// The first frame, or the first after a seek, is on screen.
+    Showing
+    /// The stream opened and its tracks are known.
+    Opened
+    Ended
+    Failed { code: i32 }
+}
+
+@derive(Copy) pub struct Snapshot {
+    pos: f64 = 0.0
+    dur: f64 = 0.0
+    /// Seconds of stream already downloaded past the current position.
+    ahead: f64 = 0.0
+    paused: bool = false
+    buffering: bool = false
+    seekable: bool = false
+    /// Width over height of the picture as shown.
+    shape: f64 = 0.0
+}
+
+@derive(Show, std.Json) pub struct Track {
+    id: i64 = 0
+    @std.Json(rename: "type") kind: str = ""
+    title: Option<str> = .None
+    lang: Option<str> = .None
+    codec: Option<str> = .None
+    selected: bool = false
+}
+
+/// Everything a request to play needs. Text here comes from a playlist, so it reaches mpv only as
+/// whole property values, never inside a command string.
+pub struct Playing { url: str, agent: str = "", referrer: str = "", start: f64 = 0.0 }
+
+priv const F64: i32 = 5
+priv const I64: i32 = 4
+priv const FLAG: i32 = 3
+
+/// Creates the player inside window `parent`. A zero handle means it could not start.
+pub fn Player.open(parent: u64, w: i32, h: i32) -> Player needs { Mpv, User } {
+    // Visible, child, disabled: a disabled window lets every click through to the interface.
+    let child = User.create_window(0, wide("STATIC"), wide(""), 0x58000000, 0, 0, w, h, parent, 0, 0, 0)
+    let m = Mpv.create()
+    if m == 0 { return Player {} }
+    for kv in [
+        ("wid", "${child}"), ("config", "no"), ("ytdl", "no"), ("load-scripts", "no"), ("osc", "no"), ("osd-level", "0")
+        ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"), ("cursor-autohide", "no")
+        ("load-unsafe-playlists", "no"), ("vo", "gpu-next"), ("gpu-context", "d3d11"), ("idle", "yes"), ("keep-open", "no")
+        ("force-window", "yes"), ("background-color", "#000000"), ("network-timeout", "20"), ("demuxer-max-bytes", "192MiB")
+        ("demuxer-max-back-bytes", "96MiB"), ("cache", "yes"), ("force-seekable", "no"), ("sub-auto", "no"), ("audio-client-name", "Bleed")
+        ("hls-bitrate", "max"), ("volume-max", "150"), ("stop-screensaver", "no")
+    ] { let _ = Mpv.set_option(m, narrow(kv.0), narrow(kv.1)) }
+    if Mpv.initialize(m) < 0 { Mpv.terminate(m); return Player {} }
+    Player { h: m, child }
+}
+
+pub fn Player.set(p: Player, name: str, value: str) needs { Mpv } {
+    if p.h != 0 { let _ = Mpv.set_text(p.h, narrow(name), narrow(value)) }
+}
+
+pub fn Player.f64_of(p: Player, name: str) -> f64 needs { Mpv } {
+    let x: f64 = 0.0
+    if p.h == 0 || Mpv.get_f64(p.h, narrow(name), F64, mut x) < 0 { 0.0 } else { x }
+}
+
+pub fn Player.i64_of(p: Player, name: str) -> i64 needs { Mpv } {
+    let x: i64 = 0
+    if p.h == 0 || Mpv.get_i64(p.h, narrow(name), I64, mut x) < 0 { 0 } else { x }
+}
+
+pub fn Player.flag_of(p: Player, name: str) -> bool needs { Mpv } {
+    let x: i32 = 0
+    p.h != 0 && Mpv.get_flag(p.h, narrow(name), FLAG, mut x) >= 0 && x != 0
+}
+
+pub fn Player.text_of(p: Player, name: str) -> str needs { Mpv, Kernel } {
+    if p.h == 0 { return "" }
+    let s = Mpv.get_text(p.h, narrow(name))
+    if s == 0 { return "" }
+    let n = Kernel.text_len(s)
+    let b = native_bytes(s, n.to_u64())
+    Mpv.free(s)
+    std.text.from_utf8_lossy(b)
+}
+
+/// Runs one command. Arguments are passed as separate strings, so none can start another command.
+pub fn Player.run(p: Player, args: Vec<str>) needs { Mpv, Kernel } {
+    if p.h == 0 { return }
+    let ptrs: Vec<u64> = []
+    for a in args {
+        let b = narrow(a)
+        let m = Kernel.local_alloc(0, b.len())
+        if m == 0 { continue }
+        Kernel.copy_in(m, b, b.len())
+        ptrs.push(m)
+    }
+    ptrs.push(0)
+    if ptrs.len() == args.len() + 1 { let _ = Mpv.command(p.h, 0, ptrs) }
+    // mpv copies the arguments before the call returns.
+    for m in ptrs { if m != 0 { let _ = Kernel.local_free(m) } }
+}
+
+pub fn Player.play(p: Player, what: Playing) needs { Mpv, Kernel } {
+    p.set("user-agent", if what.agent.len() > 0 { what.agent } else { AGENT })
+    p.set("referrer", what.referrer)
+    p.set("start", if what.start > 0.0 { "${what.start}" } else { "none" })
+    p.set("speed", "1")
+    p.set("aid", "auto")
+    p.set("sid", "auto")
+    p.set("stream-record", "")
+    p.set("pause", "no")
+    p.run(["loadfile", what.url.clone(), "replace"])
+}
+
+pub fn Player.stop(p: Player) needs { Mpv, Kernel } { p.set("stream-record", ""); p.run(["stop"]) }
+
+pub fn Player.snapshot(p: Player) -> Snapshot needs { Mpv } {
+    Snapshot {
+        pos: p.f64_of("time-pos"), dur: p.f64_of("duration"), ahead: p.f64_of("demuxer-cache-duration")
+        paused: p.flag_of("pause"), buffering: p.flag_of("paused-for-cache"), seekable: p.flag_of("seekable"), shape: p.f64_of("video-params/aspect")
+    }
+}
+
+pub fn Player.tracks(p: Player) -> Vec<Track> needs { Mpv, Kernel } {
+    std.json.decode<Vec<Track>>(p.text_of("track-list")) catch { std.json.Bad { .. } => [] }
+}
+
+/// The next thing that happened, or none when the queue is empty.
+pub fn Player.event(p: Player) -> Option<PlayerEvent> needs { Mpv, Kernel } {
+    if p.h == 0 { return .None }
+    loop {
+        let e = native_bytes(Mpv.wait_event(p.h, 0.0), 24)
+        match std.bytes.load_u32_le(e, 0) {
+            0 => return .None
+            8 => return .Some(.Opened)
+            21 => return .Some(.Showing)
+            7 => {
+                let d = std.bytes.load_u64_le(e, 16)
+                if d == 0 { continue }
+                let end = native_bytes(d, 8)
+                match std.bytes.load_u32_le(end, 0) {
+                    0 => return .Some(.Ended)
+                    4 => return .Some(.Failed { code: std.bytes.load_i32_le(end, 4) })
+                    // Stopped, replaced or redirected: the app asked for it.
+                    _ => continue
+                }
+            }
+            _ => continue
+        }
+    }
+}
+
+pub fn Player.resize(p: Player, w: i32, h: i32) needs { User } {
+    // No activate, no z-order change.
+    if p.child != 0 { let _ = User.place(p.child, 0, 0, 0, w, h, 0x0014) }
+}

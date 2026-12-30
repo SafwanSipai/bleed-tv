@@ -1,0 +1,46 @@
+namespace bleed.core
+
+priv fn at(s: str) -> i64 { xmltv_time(s) ?? -1 }
+
+test "reads XMLTV times with zones, short forms and rejects nonsense" {
+    assert at("19700101000000 +0000") == 0
+    assert at("20260131183000 +0100") == at("20260131173000")
+    assert at("20260131183000 -0530") == at("20260201000000 +0000")
+    assert at("202601311830") == at("20260131183000")
+    assert at("20240229000000") - at("20240228000000") == 86400
+    assert at("20261331000000") == -1 && at("hello") == -1 && at("") == -1
+}
+
+const FEED: str = "<?xml version=\"1.0\"?><tv><channel id=\"BBC1.uk\"><display-name>BBC One HD</display-name><display-name>BBC 1</display-name></channel>\n<programme start=\"20260101100000 +0000\" stop=\"20260101110000 +0000\" channel=\"bbc1.uk\"><title lang=\"en\">Tom &amp; Jerry &#233;</title><desc>  Line\n one </desc></programme><programme start=\"20260101110000 +0000\" channel=\"BBC1.uk\"><title><![CDATA[News <b>]]></title></programme><programme start=\"20250101110000 +0000\" stop=\"20250101120000 +0000\" channel=\"BBC1.uk\"><title>Old</title></programme></tv>"
+
+test "finds what is on now and next, by id and by name" {
+    let t0 = at("20260101000000")
+    let g = parse_xmltv(FEED, t0, t0 + 172800)
+    let lane = g.lane_for("bbc1.UK", "")
+    assert lane != NO_LANE && lane == g.lane_for("", "BBC One FHD") && lane == g.lane_for("wrong", "bbc-1")
+    assert g.lane_for("", "ITV") == NO_LANE
+    let .Some(now) = g.on_air(lane, t0 + 36100) else { assert false; return }
+    assert g.str_of(now.title) == "Tom & Jerry é" && g.str_of(now.desc) == "Line one"
+    let .Some(next) = g.next_up(lane, t0 + 36100) else { assert false; return }
+    assert g.str_of(next.title) == "News <b>" && next.end == next.start + 1800
+    assert g.on_air(lane, t0) is .None
+    assert g.progs.len() == 2
+}
+
+test "a truncated guide keeps what it can and never traps" {
+    let t0 = at("20260101000000")
+    for cut in 0..FEED.len() {
+        let d = std.bytes.of_str(FEED)
+        d.truncate(cut)
+        let _ = parse_xmltv(d, t0, t0 + 172800)
+    }
+    assert true
+}
+
+test "search needs every word and prefers word starts" {
+    let c = parse_m3u(std.bytes.of_str("#EXTINF:-1,Eurosport 1\nhttp://a/1\n#EXTINF:-1,Sport TV\nhttp://a/2\n#EXTINF:-1,Sky Sport News\nhttp://a/3\n#EXTINF:-1,Cinema\nhttp://a/4\n"))
+    assert search(c, "SPORT", .None, 10) == [1u32, 2u32, 0u32]
+    assert search(c, "news sky", .None, 10) == [2u32]
+    assert search(c, "sport", .None, 1) == [1u32]
+    assert search(c, "zzz", .None, 10).len() == 0 && search(c, "  ", .None, 10).len() == 0
+}

@@ -1,0 +1,125 @@
+/// Downloads over WinHTTP, which brings Windows' own TLS, certificates and proxy settings.
+namespace bleed.win
+
+pub shareable extern service WinHttp {
+    fn open(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn connect(s: u64, @ptr host: [u16], port: u16, reserved: u32) -> u64 = "WinHttpConnect"
+    fn request(c: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn send(r: u64, headers: u64, n: u32, body: u64, body_n: u32, total: u32, ctx: u64) -> i32 = "WinHttpSendRequest"
+    fn receive(r: u64, reserved: u64) -> i32 = "WinHttpReceiveResponse"
+    fn header(r: u64, info: u32, name: u64, mut value: u32, mut size: u32, index: u64) -> i32 = "WinHttpQueryHeaders"
+    fn read(r: u64, @ptr mut into: [u8], n: u32, mut got: u32) -> i32 = "WinHttpReadData"
+    fn option(h: u64, what: u32, mut value: u32, n: u32) -> i32 = "WinHttpSetOption"
+    fn timeouts(h: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts"
+    fn close(h: u64) -> i32 = "WinHttpCloseHandle"
+}
+
+@derive(Copy, Eq, Show) pub enum NetError { BadAddress, NotFound, Unreachable, Timeout, Secure, Status { code: u32 }, TooLarge, Broken }
+
+/// A sentence for the person using the app, saying what to do next where there is something to do.
+pub fn NetError.explain(e: NetError) -> str {
+    match e {
+        .BadAddress => "That address is not valid. Check it for typing mistakes."
+        .NotFound => "That server name does not exist. Check the address, or your internet connection."
+        .Unreachable => "The server did not answer. It may be down, or the port may be wrong."
+        .Timeout => "The server took too long to answer. Try again in a moment."
+        .Secure => "The server's security certificate is not valid."
+        .Status { code } => match code {
+            401 | 403 => "The server refused access (${code}). Check the username and password, or whether the subscription has ended."
+            404 => "Nothing was found at that address (404)."
+            _ => if code >= 500 { "The server has a problem of its own (${code}). Try again later." } else { "The server answered with an error (${code})." }
+        }
+        .TooLarge => "The file is larger than Bleed can load."
+        .Broken => "The connection dropped before the download finished. Try again."
+    }
+}
+
+pub const AGENT: str = "Bleed/0.1"
+
+/// Fetches `url`, following redirects, up to `cap` bytes.
+pub fn fetch(url: str, agent: str, cap: u64) -> Result<Vec<u8>, NetError> needs { WinHttp, Kernel } {
+    let .Some(a) = split_url(url) else { return .Err(.BadAddress) }
+    let s = WinHttp.open(wide(if agent.len() > 0 { agent } else { AGENT }), 4, 0, 0, 0)
+    if s == 0 { return .Err(.Unreachable) }
+    defer close(s)
+    let _ = WinHttp.timeouts(s, 10000, 12000, 20000, 45000)
+    let all: u32 = 3
+    let _ = WinHttp.option(s, 118, mut all, 4)
+    let c = WinHttp.connect(s, wide(a.host), a.port, 0)
+    if c == 0 { return .Err(.BadAddress) }
+    defer close(c)
+    let r = WinHttp.request(c, wide("GET"), wide(a.path), 0, 0, 0, if a.secure { 0x00800000 } else { 0 })
+    if r == 0 { return .Err(.BadAddress) }
+    defer close(r)
+    if WinHttp.send(r, 0, 0, 0, 0, 0, 0) == 0 || WinHttp.receive(r, 0) == 0 { return .Err(reason(Kernel.last_error())) }
+    let code: u32 = 0
+    let size: u32 = 4
+    let _ = WinHttp.header(r, 0x20000013, 0, mut code, mut size, 0)
+    if code != 200 { return .Err(.Status { code }) }
+    let out: Vec<u8> = []
+    let chunk = Vec.filled(262144, 0u8)
+    loop {
+        let got: u32 = 0
+        if WinHttp.read(r, mut chunk, 262144, mut got) == 0 { return .Err(.Broken) }
+        if got == 0 { break }
+        if out.len() + got.to_u64() > cap { return .Err(.TooLarge) }
+        out.push_bytes(chunk.view_range(0, got.to_u64()))
+    }
+    .Ok(move out)
+}
+
+priv fn close(h: u64) needs { WinHttp } { let _ = WinHttp.close(h) }
+
+priv fn reason(code: u32) -> NetError {
+    match code {
+        12002 => .Timeout
+        12005 | 12006 => .BadAddress
+        12007 => .NotFound
+        12030 | 12152 => .Unreachable
+        12175 | 12157 | 12044 | 12037 | 12038 | 12045 => .Secure
+        _ => .Broken
+    }
+}
+
+pub struct Address { secure: bool, host: str, port: u16, path: str }
+
+pub fn split_url(url: str) -> Option<Address> {
+    let d = std.bytes.of_str(url.trim())
+    let secure = std.bytes.eq_ignore_ascii_case(d, 0, if d.len() < 8 { d.len() } else { 8 }, "https://")
+    if !secure && !std.bytes.eq_ignore_ascii_case(d, 0, if d.len() < 7 { d.len() } else { 7 }, "http://") { return .None }
+    let from: u64 = if secure { 8 } else { 7 }
+    let e = std.bytes.find_byte2(d, from, d.len(), '/', '?')
+    // Credentials before an at sign are not part of the host.
+    let h = from
+    for i in from..e { if d[i] == '@' { h = i + 1 } }
+    let colon = e
+    let bracket = h < e && d[h] == '['
+    let scan = if bracket { std.bytes.find_byte(d, h, e, ']') } else { h }
+    colon = std.bytes.find_byte(d, scan, e, ':')
+    if colon == h { return .None }
+    let port: u64 = if secure { 443 } else { 80 }
+    if colon < e {
+        port = 0
+        for i in colon + 1..e {
+            if !std.text.is_ascii_digit(d[i]) || port > 65535 { return .None }
+            port = port * 10 + (d[i] - '0').to_u64()
+        }
+        if port == 0 || port > 65535 { return .None }
+    }
+    let path: Vec<u8> = []
+    if e == d.len() || d[e] == '?' { path.push('/') }
+    let hash = std.bytes.find_byte(d, e, d.len(), '#')
+    // Spaces turn up in hand-written playlists; the request line cannot hold them.
+    for b in d.view_range(e, hash) { if b <= 32 { path.push_str("%20") } else { path.push(b) } }
+    .Some(Address { secure, host: std.text.from_utf8_lossy(d.view_range(h, colon)), port: port.to_u16(), path: std.text.from_utf8_lossy(path) })
+}
+
+test "splits addresses, refusing what is not http" {
+    let .Some(a) = split_url(" https://u:p@Host.example:8443/a b?x=1#f") else { assert false; return }
+    assert a.secure && a.host == "Host.example" && a.port == 8443 && a.path == "/a%20b?x=1"
+    let .Some(b) = split_url("HTTP://h?x") else { assert false; return }
+    assert b.port == 80 && b.path == "/?x"
+    let .Some(c) = split_url("http://[::1]:81/") else { assert false; return }
+    assert c.host == "[::1]" && c.port == 81
+    for bad in ["", "ftp://a", "http://", "http://:80/", "http://a:99999/", "http://a:x/", "file:///c:/x"] { assert split_url(bad) is .None }
+}

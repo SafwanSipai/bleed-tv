@@ -1,0 +1,206 @@
+/// Colours, type, icons and the small controls every view is made of.
+///
+/// The picture carries the colour. The interface is black, white and one vermilion, which only ever
+/// means "live, now or recording". The item in focus is a white slab with black text.
+namespace bleed.view
+
+pub const ICONS: u8 = 16
+pub const DISPLAY: u8 = 17
+
+/// White at the strength the eye expects over dark. The window blends light, not screen values, so
+/// a plain 7% white would come out as mid grey.
+pub fn ink(a: f32) -> ui.Color { ui.Color.srgb(255, 255, 255, a * a) }
+/// Black at the strength the eye expects over white.
+pub fn soot(a: f32) -> ui.Color { ui.Color.srgb(0, 0, 0, a * (2.0 - a)) }
+/// Black laid over the picture to quieten it.
+pub fn veil(a: f32) -> ui.Color { ui.Color.srgb(0, 0, 0, a) }
+pub fn hot() -> ui.Color { ui.Color.srgb(255, 75, 46, 1.0) }
+
+pub const STRONG: f32 = 0.96
+pub const SOFT: f32 = 0.64
+pub const FAINT: f32 = 0.42
+
+/// Opaque enough to read over any picture, thin enough that the picture still moves behind it.
+pub fn panel() -> ui.Style {
+    ui.Style { bg: .Some(ui.Color.srgb(14, 14, 16, 0.88)), radius: 16.0, border_w: 1.0, border: .Some(ink(0.07)), clip_children: true, shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.35 }
+}
+
+pub fn text<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, color: ui.Color, w: ui.Sizing, h: f32) {
+    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+    v.text_box(key, s, w, .Fixed(h), st)
+}
+
+/// Running text that takes only the lines it needs, up to `most`.
+pub fn prose<M>(mut v: ui.View<M>, key: str, s: str, size: f32, color: ui.Color, w: f32, line: f32, most: f32) {
+    let need = (v.measure_text(s, ui.Font.sized(size, ui.FACE_REGULAR)) * 1.06 / w).to_i64().to_f32() + 1.0
+    text(mut v, key, s, size, ui.FACE_REGULAR, color, .Fixed(w), line * if need > most { most } else { need })
+}
+
+pub fn text_right<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, color: ui.Color, w: ui.Sizing, h: f32) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(size, face, .Right), color: .Some(color) })
+    v.text_box(key, s, w, .Fixed(h), st)
+}
+
+pub fn glyph<M>(mut v: ui.View<M>, key: str, icon: str, size: f32, color: ui.Color, box: f32) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(size, ICONS, .Center), color: .Some(color) })
+    v.col(key, ui.Box { w: .Fixed(box), h: .Fixed(box), align: .Center, justify: .Center }) { mut v =>
+        v.text_box("g", icon, .Fixed(box), .Fixed(size * 1.25), st)
+        v.decorative()
+    }
+}
+
+pub fn gap<M>(mut v: ui.View<M>, key: str, w: f32) { v.spacer(key, .Fixed(w), .Fixed(1.0)) }
+
+/// A round button holding one icon. `name` is what a screen reader says.
+pub fn icon_button<M>(mut v: ui.View<M>, key: str, name: str, icon: str, box: f32, size: f32, on: bool, move msg: M) {
+    let st = v.style(ui.Style {
+        radius: box / 2.0, bg: .Some(if on { ink(0.94) } else { ink(0.0) }), hover_bg: .Some(if on { ink(1.0) } else { ink(0.12) })
+        pressed_bg: .Some(if on { ink(0.8) } else { ink(0.22) }), transition: .Curve(motion.SWIFT.enter)
+    })
+    v.row(key, ui.Box { style: st, w: .Fixed(box), h: .Fixed(box), align: .Center, justify: .Center }) { mut v =>
+        glyph(mut v, "i", icon, size, if on { soot(0.95) } else { ink(0.92) }, box)
+    }
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+@derive(Copy, Eq) pub enum Tone { Solid, Quiet, Danger }
+
+/// A labelled button. `icon` may be empty.
+pub fn button<M>(mut v: ui.View<M>, key: str, label: str, icon: str, tone: Tone, move msg: M) {
+    let st = v.style(match tone {
+        .Solid => ui.Style { radius: 10.0, bg: .Some(ink(0.96)), hover_bg: .Some(ink(1.0)), pressed_bg: .Some(ink(0.78)) }
+        .Quiet => ui.Style { radius: 10.0, bg: .Some(ink(0.17)), hover_bg: .Some(ink(0.24)), pressed_bg: .Some(ink(0.32)) }
+        .Danger => ui.Style { radius: 10.0, bg: .Some(ink(0.17)), hover_bg: .Some(ui.Color.srgb(255, 75, 46, 0.9)), pressed_bg: .Some(ui.Color.srgb(214, 52, 26, 1.0)) }
+    })
+    let c = if tone == .Solid { soot(0.95) } else { ink(0.94) }
+    let w = v.measure_text(label, ui.Font.sized(13.5, ui.FACE_SEMIBOLD)) + 3.0
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(38.0), align: .Center, pad: ui.Insets { left: if icon.len() > 0 { 12.0 } else { 18.0 }, right: 18.0 } }) { mut v =>
+        if icon.len() > 0 { glyph(mut v, "i", icon, 14.0, c, 20.0); gap(mut v, "ig", 7.0) }
+        text(mut v, "l", label, 13.5, ui.FACE_SEMIBOLD, c, .Fixed(w), 19.0)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// A small text tab; the chosen one is a white slab.
+pub fn chip<M>(mut v: ui.View<M>, key: str, label: str, on: bool, move msg: M) {
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if on { 0.96 } else { 0.0 })), hover_bg: .Some(ink(if on { 1.0 } else { 0.12 })), pressed_bg: .Some(ink(if on { 0.8 } else { 0.2 })) })
+    let w = v.measure_text(label, ui.Font.sized(13.5, ui.FACE_SEMIBOLD)) + 3.0
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(13.0, 0.0) }) { mut v =>
+        text(mut v, "l", label, 13.5, ui.FACE_SEMIBOLD, if on { soot(0.95) } else { ink(0.78) }, .Fixed(w), 19.0)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+pub fn bar<M>(mut v: ui.View<M>, key: str, w: f32, h: f32, part: f32, fill: ui.Color, back: ui.Color) {
+    let b = v.style(ui.Style { bg: .Some(back), radius: h / 2.0, clip_children: true })
+    let f = v.style(ui.Style { bg: .Some(fill), radius: h / 2.0 })
+    let p = if part < 0.0 { 0.0 } else if part > 1.0 { 1.0 } else { part }
+    v.row(key, ui.Box { style: b, w: .Fixed(w), h: .Fixed(h) }) { mut v => v.rect("f", ui.Box { style: f, w: .Fixed(w * p), h: .Fixed(h) }) }
+}
+
+/// A picture fitted inside `w` by `h` without distortion, or the fallback initials on a dark tile.
+pub fn picture<M>(mut v: ui.View<M>, key: str, art: Option<bleed.app.Art>, name: str, w: f32, h: f32, radius: f32, cover: bool) {
+    let tile = v.style(ui.Style { bg: .Some(if art is .Some(_) && !cover { ink(0.0) } else { ink(0.07) }), radius, clip_children: true })
+    v.stack(key, ui.Box { style: tile, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        match art {
+            .Some(a) => {
+                let sx = w / a.w
+                let sy = h / a.h
+                let k = if cover { if sx > sy { sx } else { sy } } else if sx < sy { sx } else { sy }
+                let iw = a.w * k
+                let ih = a.h * k
+                let st = v.style(ui.Style { radius: if cover { 0.0 } else { 4.0 }, fade_enter: true })
+                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.image_styled("p", ui.Size { w: iw, h: ih }, a.img, st) }
+            }
+            .None => v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(if cover { 12.0 } else { 2.0 }) }) { mut v =>
+                if cover { let st = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ink(SOFT)) }); v.text_box("n", name, .Fill, .Fixed(60.0), st) }
+                else { let st = v.style(ui.Style { font: ui.Font.aligned(h * 0.36, ui.FACE_SEMIBOLD, .Center), color: .Some(ink(FAINT)) }); v.text_box("n", initials(name), .Fill, .Fixed(h * 0.5), st) }
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// Up to two leading letters, skipping country prefixes such as "UK | ".
+pub fn initials(name: str) -> str {
+    let out: str = ""
+    let start = true
+    let n: u64 = 0
+    let from = name.clone()
+    for sep in ["| ", ": "] { let parts = name.split(sep); if parts.len() > 1 { if parts[1].len() > 0 { from = parts[1].clone(); break } } }
+    for c in from.chars() {
+        let letter = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c > 127
+        if letter && start && n < 2 { std.text.push_scalar(mut out, if c >= 97 && c <= 122 { c - 32 } else { c }); n += 1 }
+        start = !letter
+    }
+    out
+}
+
+/// `21:05` or `9:05 PM`, in local time.
+pub fn clock(s: bleed.app.App, t: i64) -> str {
+    let l = ((t + s.zone) % 86400 + 86400) % 86400
+    let h = l / 3600
+    let m = bleed.core.two(l / 60 % 60)
+    if s.saved.prefs.clock24 { return "${bleed.core.two(h)}:${m}" }
+    "${if h % 12 == 0 { 12 } else { h % 12 }}:${m} ${if h < 12 { "AM" } else { "PM" }}"
+}
+
+/// `Today`, `Tomorrow`, or a weekday, in local time.
+pub fn day(s: bleed.app.App, t: i64) -> str {
+    let d = (t + s.zone) / 86400
+    let today = (s.clock + s.zone) / 86400
+    if d == today { return "Today" }
+    if d == today + 1 { return "Tomorrow" }
+    if d == today - 1 { return "Yesterday" }
+    std.time.weekday_long(std.time.weekday(std.time.utc(std.time.Timestamp { ns: d * 86400 * 1_000_000_000 }).date))
+}
+
+/// `1:02:03` or `4:05`.
+pub fn span(secs: f64) -> str {
+    let n = if secs > 0.0 { secs.to_i64() } else { 0 }
+    let h = n / 3600
+    if h > 0 { "${h}:${bleed.core.two(n / 60 % 60)}:${bleed.core.two(n % 60)}" } else { "${n / 60}:${bleed.core.two(n % 60)}" }
+}
+
+pub fn share(p: bleed.core.Prog, t: i64) -> f32 { if p.end <= p.start { 0.0 } else { (t - p.start).to_f32() / (p.end - p.start).to_f32() } }
+
+/// Attaches wheel scrolling of `pane` to the container just closed, and draws nothing.
+pub fn wheel(mut v: ui.View<bleed.app.Msg>, pane: bleed.app.Pane) {
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Wheel { pane, by: dy }), _ => .Pass } }
+}
+
+/// Lets Enter in the text field just drawn act as it does everywhere else.
+pub fn submits(mut v: ui.View<bleed.app.Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Key)) { move e => match e.kind { .Key { key, .. } => if key is .Enter { .Send(.Enter) } else { .Pass }, _ => .Pass } }
+}
+
+/// A list of equal rows of which only those in view exist.
+pub fn rows(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, key: str, pane: bleed.app.Pane, w: f32, view: f32, row: f32, count: u64, body: |mut ui.View<bleed.app.Msg>, u64| -> ()) {
+    let y = v.spring(key, s.scroll[pane.at()], motion.SWIFT)
+    let (first, end) = bleed.app.window(if y > 0.0 { y } else { 0.0 }, view, row, count)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { style: clip, w: .Fixed(w), h: .Fixed(view) }) { mut v =>
+        v.list("l", ui.Box { w: .Fixed(w), h: .Fixed(view) }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - y, sticky: .None, count }) { mut v =>
+            for i in first..end { body(mut v, i) }
+        }
+        let all = count.to_f32() * row
+        if all > view + 1.0 { thumb(mut v, pane, w, view, all, y) }
+    }
+    wheel(mut v, pane)
+}
+
+/// A slim scroll thumb that can be dragged through a long list.
+pub fn thumb(mut v: ui.View<bleed.app.Msg>, pane: bleed.app.Pane, w: f32, view: f32, all: f32, y: f32) {
+    let h = std.num.max(view * view / all, 36.0)
+    let at = (view - h) * y / (all - view)
+    let st = v.style(ui.Style { bg: .Some(ink(0.22)), radius: 2.0 })
+    v.row("thumb", ui.Box { w: .Fixed(w), h: .Fixed(view), justify: .End }) { mut v =>
+        v.col("rail", ui.Box { w: .Fixed(12.0), h: .Fixed(view), pad: ui.Insets { left: 5.0, top: if at > 0.0 { at } else { 0.0 } } }) { mut v =>
+            v.rect("t", ui.Box { style: st, w: .Fixed(4.0), h: .Fixed(h) })
+        }
+        v.on_drag { e => match e.kind { .Start | .Move => .Some(.ScrollTo { pane, y: (e.ratio_y() * view - h / 2.0) / (view - h) * (all - view) }), _ => .None } }
+    }
+}

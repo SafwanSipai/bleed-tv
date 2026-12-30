@@ -1,0 +1,37 @@
+/// Times the work that decides how fast Bleed feels, on real files.
+/// blood build bleed.bench.main --release -o build/bench.exe && BENCH_DIR=build build/bench.exe
+namespace bleed.bench
+
+priv const ROUNDS: u64 = 9
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let dir = std.sys.Env.var("BENCH_DIR") ?? "build"
+        let list = std.sys.Fs.read("${dir}/big.m3u") catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("big.m3u is missing"); return 1 } }
+        let xml = std.sys.Fs.read("${dir}/guide.xml") catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("guide.xml is missing"); return 1 } }
+        let cat = bleed.core.parse_m3u(list.clone())
+        let now = std.time.wall_ns() / 1_000_000_000
+        let epg = bleed.core.parse_xmltv(xml, now - 172800, now + 691200)
+        std.sys.Stdio.eprintln("${cat.items.len()} titles from ${list.len() / 1048576} MB, ${epg.progs.len()} programmes from ${xml.len() / 1048576} MB")
+        time("read the playlist") { => bleed.core.parse_m3u(list.clone()).items.len() }
+        time("read the guide") { => bleed.core.parse_xmltv(xml, now - 172800, now + 691200).progs.len() }
+        for q in ["n", "night", "coastline 41", "zzzz"] { time("search for ${q}") { => bleed.core.search(cat, q, .None, 300).len() } }
+        let s = bleed.app.App { cat: cat.clone() }
+        time("rebuild the channel list") { => s.relist(.Live); s.shown[0].len() }
+        s.query = "night"
+        s.epg = epg.clone()
+        s.lanes = [epg.lane_for(std.bytes.of_str(cat.str_of(it.epg)), std.bytes.of_str(cat.str_of(it.name))) for it in cat.items]
+        s.clock = now
+        time("search names and programmes") { => s.search_now(); s.results.len() }
+    }
+    0
+}
+
+/// Prints the median and worst of several rounds; the count shows the work happened.
+priv fn time(name: str, body: || -> u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let took: Vec<i64> = []
+    let n: u64 = 0
+    for _i in 0..ROUNDS { let a = std.time.wall_ns(); n = body(); took.push(std.time.wall_ns() - a) }
+    took.sort()
+    std.sys.Stdio.eprintln("${name}: ${std.text.fmt_f64_fixed(took[ROUNDS / 2].to_f64() / 1000000.0, 2)} ms, worst ${std.text.fmt_f64_fixed(took[ROUNDS - 1].to_f64() / 1000000.0, 2)} ms, ${n} found")
+}

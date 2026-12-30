@@ -1,0 +1,156 @@
+namespace bleed.app
+
+priv const LIST: str = "#EXTM3U\n#EXTINF:-1 tvg-chno=\"1\" group-title=\"News\",One\nhttp://a/1.ts\n#EXTINF:-1 tvg-chno=\"2\" group-title=\"News\",Two\nhttp://a/2.ts\n#EXTINF:-1 tvg-chno=\"7\" group-title=\"Sport\",Seven\nhttp://a/7.ts\n#EXTINF:-1 group-title=\"Films\",Kestrel\nhttp://a/movie/u/p/9.mkv\n#EXTINF:-1 group-title=\"Drama\",Wren S01E01\nhttp://a/series/u/p/1.mkv\n#EXTINF:-1 group-title=\"Drama\",Wren S01E02 Home\nhttp://a/series/u/p/2.mkv\n"
+
+/// An app that has just loaded `LIST` from source 5.
+priv fn loaded() -> App {
+    let s = App { clock: 1_000_000, ms: 1_000_000_000 }
+    s.sources = [bleed.core.Source { id: 5, name: "Home", kind: .Link, address: "http://a/list" }]
+    s.open_source(5, true)
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(LIST)), account: .None, stale: false })
+    s.acts = []
+    s
+}
+
+priv fn title(s: App) -> str { match s.now { .Some(n) => n.title.clone(), .None => "" } }
+
+/// Addresses handed to the player since the last look.
+priv fn played(mut s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in std.mem.take(mut s.acts) { if a is .Play(p) { out.push(p.url.clone()) } }
+    out
+}
+
+test "zapping walks the list, wraps, and remembers the channel before" {
+    let s = loaded()
+    update(mut s, .Play { item: 0 })
+    update(mut s, .Zap { by: 1 })
+    assert title(s) == "Two"
+    update(mut s, .Zap { by: 2 })
+    assert title(s) == "One"
+    update(mut s, .Previous)
+    assert title(s) == "Two"
+    assert s.cursor[0] == 1
+}
+
+test "typed numbers tune to the provider's channel number" {
+    let s = loaded()
+    update(mut s, .Digit { d: 7 })
+    s.ms += 1400
+    update(mut s, .Tick)
+    assert title(s) == "Seven"
+    assert played(mut s) == ["http://a/7.ts"]
+}
+
+test "a live channel that drops is tried again with growing pauses, then reported" {
+    let s = loaded()
+    update(mut s, .Play { item: 0 })
+    s.on_player(.Showing)
+    let _ = played(mut s)
+    let sends: u64 = 0
+    for _i in 0..60u64 {
+        if s.now is .Some(n) { if n.phase is .Stuck { .. } { break } }
+        s.on_player(.Failed { code: -13 })
+        for _k in 0..8u64 { s.clock += 1; update(mut s, .Tick); let n = played(mut s).len(); sends += n; if n > 0 { break } }
+    }
+    assert sends == 6
+    assert match s.now { .Some(n) => n.phase == .Stuck { code: -13 }, .None => false }
+    update(mut s, .Retry)
+    assert played(mut s).len() == 1
+}
+
+test "a movie resumes where it was left and leaves the list once finished" {
+    let s = loaded()
+    update(mut s, .Play { item: 3 })
+    s.on_player(.Showing)
+    s.snap.pos = 600.0
+    s.snap.dur = 6000.0
+    update(mut s, .Stop)
+    let _ = played(mut s)
+    update(mut s, .Play { item: 3 })
+    let start = 0.0f64
+    for a in s.acts { if a is .Play(p) { start = p.start } }
+    assert start > 500.0 && start <= 600.0
+    s.on_player(.Showing)
+    s.snap.dur = 6000.0
+    s.on_player(.Ended)
+    assert s.now is .None
+    assert s.saved.resume_at(s.cat.items[3].id) == 0.0
+}
+
+test "the next episode follows by itself, even after the page was closed" {
+    let s = loaded()
+    let show = s.shown[2][0]
+    update(mut s, .Open { item: show })
+    update(mut s, .PlayPart { at: 0 })
+    update(mut s, .Go(.Live))
+    let _ = played(mut s)
+    s.on_player(.Showing)
+    s.on_player(.Ended)
+    assert played(mut s) == ["http://a/series/u/p/2.mkv"]
+    s.on_player(.Ended)
+    assert s.now is .None
+}
+
+test "a removed source comes back whole with Undo" {
+    let s = loaded()
+    update(mut s, .RemoveSource { id: 5 })
+    assert s.sources.len() == 0 && s.cat.items.len() == 0
+    update(mut s, .Undo)
+    assert s.sources.len() == 1 && s.sources[0].address == "http://a/list" && s.source == 5
+}
+
+test "a refresh keeps the channel playing though its place in the list moved" {
+    let s = loaded()
+    update(mut s, .Play { item: 1 })
+    let _ = played(mut s)
+    let moved = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Zero\nhttp://a/0.ts\n#EXTINF:-1 group-title=\"News\",One\nhttp://a/1.ts\n#EXTINF:-1 group-title=\"News\",Two\nhttp://a/2.ts\n"
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str(moved)), account: .None, stale: false })
+    assert played(mut s).len() == 0
+    assert match s.now { .Some(n) => s.item_name(n.item) == "Two", .None => false }
+}
+
+test "results from a source that was switched away from are ignored" {
+    let s = loaded()
+    s.finish(.Loaded { source: 9, cat: bleed.core.Catalog {}, account: .None, stale: false })
+    assert s.cat.items.len() == 5
+}
+
+test "a bad login form says what is missing" {
+    let s = App {}
+    update(mut s, .OpenSheet(.AddXtream))
+    update(mut s, .Enter)
+    assert s.form.problem == "Enter the server address."
+    update(mut s, .Type { field: .Address, text: "host:80" })
+    assert s.form.problem == ""
+    update(mut s, .Enter)
+    assert s.form.problem == "Enter the username and password from your provider."
+    assert s.sources.len() == 0
+}
+
+test "episode titles lose the show's name and number" {
+    assert own_title("Wren", "Wren S01E02 Home") == "Home"
+    assert own_title("Wren", "Wren S01E02 - The Long Way") == "The Long Way"
+    assert own_title("Wren", "Wren S01E02") == ""
+    assert own_title("Wren", "Pilot") == "Pilot"
+}
+
+test "adding a source while a channel plays stops it and leaves nothing pointing at the old list" {
+    let s = loaded()
+    update(mut s, .Play { item: 2 })
+    update(mut s, .Query("seven"))
+    assert s.results.len() == 1
+    s.watching = false
+    s.add_source(bleed.core.Source { id: 0, name: "Other", kind: .Link, address: "http://b/list" })
+    assert s.now is .None && s.results.len() == 0 && s.wishes().len() == 0
+    s.finish(.LoadFailed { source: s.source, why: "No answer." })
+    assert s.load_problem == "No answer." && s.wishes().len() == 0
+}
+
+test "a click on a row that a reload has just removed does nothing" {
+    let s = loaded()
+    s.finish(.Loaded { source: 5, cat: bleed.core.Catalog {}, account: .None, stale: false })
+    let late: Vec<Msg> = [Msg.Play { item: 3 }, Msg.Star { item: 3 }, Msg.Open { item: 3 }, Msg.PlaySlot { item: 3, prog: 0 }, Msg.Choose { pick: .Group { g: 1 } }, Msg.Prog { item: 3, prog: 0 }, Msg.Remind { item: 3, prog: 0 }]
+    for m in move late { update(mut s, move m) }
+    assert s.now is .None
+}

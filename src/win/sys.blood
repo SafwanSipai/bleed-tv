@@ -1,0 +1,107 @@
+/// The few Windows calls Bleed makes directly.
+namespace bleed.win
+
+pub shareable extern service Kernel {
+    fn last_error() -> u32 = "GetLastError"
+    fn local_alloc(flags: u32, n: u64) -> u64 = "LocalAlloc"
+    fn local_free(p: u64) -> u64 = "LocalFree"
+    fn copy_out(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory"
+    fn copy_in(to: u64, @ptr from: [u8], n: u64) = "RtlMoveMemory"
+    fn text_len(p: u64) -> i32 = "lstrlenA"
+    fn keep_awake(flags: u32) -> u32 = "SetThreadExecutionState"
+    fn exit(code: u32) = "ExitProcess"
+}
+
+pub shareable extern service Crypt {
+    fn protect(input: Blob, name: u64, entropy: u64, reserved: u64, prompt: u64, flags: u32, mut out: Blob) -> i32 = "CryptProtectData"
+    fn unprotect(input: Blob, name: u64, entropy: u64, reserved: u64, prompt: u64, flags: u32, mut out: Blob) -> i32 = "CryptUnprotectData"
+}
+
+@repr(C) @derive(Copy) pub struct Blob { n: u32 = 0, p: u64 = 0 }
+
+@repr(C) @derive(Copy, Eq) pub struct Bounds { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+/// One screen: all of it, and the part the taskbar leaves free.
+@repr(C) @derive(Copy) pub struct Monitor { size: u32 = 40, all: Bounds = Bounds {}, free: Bounds = Bounds {}, flags: u32 = 0 }
+
+pub fn screen_of(hwnd: u64) -> Monitor needs { User } {
+    let m = Monitor {}
+    let _ = User.monitor_info(User.monitor_of(hwnd, 2), mut m)
+    m
+}
+
+/// Whether "Animation effects" is switched off in the Windows accessibility settings.
+pub fn wants_calm() -> bool needs { User } {
+    let on: i32 = 1
+    let _ = User.parameter(SPI_GETCLIENTAREAANIMATION, 0, mut on, 0)
+    on == 0
+}
+
+priv const SPI_GETCLIENTAREAANIMATION: u32 = 4162
+
+pub extern service User {
+    fn create_window(ex: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn place(h: u64, after: i64, x: i32, y: i32, w: i32, hh: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn bounds(h: u64, mut r: Bounds) -> i32 = "GetWindowRect"
+    fn client(h: u64, mut r: Bounds) -> i32 = "GetClientRect"
+    fn monitor_of(h: u64, or_nearest: u32) -> u64 = "MonitorFromWindow"
+    fn monitor_info(m: u64, mut i: Monitor) -> i32 = "GetMonitorInfoW"
+    fn show(h: u64, how: i32) -> i32 = "ShowWindow"
+    fn set_cursor(c: u64) -> u64 = "SetCursor"
+    fn parameter(what: u32, n: u32, mut value: i32, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn is_zoomed(h: u64) -> i32 = "IsZoomed"
+}
+
+pub shareable extern service Host {
+    fn hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    fn wake() = "blood_win_wake_ui"
+    fn titlebar(hwnd: u64, height: f32, flags: u32, @ptr rects: [f32], n: u32) -> u32 = "blood_win_set_titlebar"
+}
+
+/// UTF-16 with a trailing NUL.
+pub fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for ch in s.chars() {
+        let c: u32 = ch
+        if c < 65536 { out.push(c.to_u16()) }
+        else { let x = c - 65536; out.push((55296 + (x >> 10)).to_u16()); out.push((56320 + (x & 1023)).to_u16()) }
+    }
+    out.push(0u16)
+    out
+}
+
+/// UTF-8 with a trailing NUL.
+pub fn narrow(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    b.push(0u8)
+    b
+}
+
+/// Encrypts for the signed-in Windows account, so a copied file opens nowhere else.
+pub fn seal(plain: [u8]) -> Option<Vec<u8>> needs { Kernel, Crypt } { crypt(plain, true) }
+
+pub fn unseal(sealed: [u8]) -> Option<Vec<u8>> needs { Kernel, Crypt } { crypt(sealed, false) }
+
+priv const NO_PROMPT: u32 = 1
+
+priv fn crypt(d: [u8], lock: bool) -> Option<Vec<u8>> needs { Kernel, Crypt } {
+    if d.len == 0 { return .None }
+    let p = Kernel.local_alloc(0, d.len)
+    if p == 0 { return .None }
+    Kernel.copy_in(p, d, d.len)
+    let input = Blob { n: d.len.to_u32(), p }
+    let out = Blob {}
+    let ok = if lock { Crypt.protect(input, 0, 0, 0, 0, NO_PROMPT, mut out) } else { Crypt.unprotect(input, 0, 0, 0, 0, NO_PROMPT, mut out) }
+    let _ = Kernel.local_free(p)
+    if ok == 0 || out.p == 0 { return .None }
+    let r = native_bytes(out.p, out.n.to_u64())
+    let _ = Kernel.local_free(out.p)
+    .Some(move r)
+}
+
+/// Copies `n` bytes that a Windows or mpv call returned a pointer to.
+pub fn native_bytes(p: u64, n: u64) -> Vec<u8> needs { Kernel } {
+    let r = Vec.filled(n, 0u8)
+    if n > 0 { Kernel.copy_out(mut r, p, n) }
+    r
+}

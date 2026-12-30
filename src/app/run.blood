@@ -1,0 +1,276 @@
+/// The main loop: Windows, the player and the background threads on one side, `App` on the other.
+namespace bleed.app
+
+/// Things the loop holds that are not part of the app's own state.
+priv struct Rig { player: bleed.win.Player = bleed.win.Player {}, hwnd: u64 = 0, chrome: u8 = 255, tw: f32 = 0.0, bounds: bleed.win.Bounds = bleed.win.Bounds {}, awake: bool = false, dirty: bool = false, moved: bool = false, mini_at: i64 = 0, back: bleed.win.Bounds = bleed.win.Bounds {}, saved_at: i64 = 0, crop: bool = false, bare: bool = false, used: Vec<(u64, u64)> = [], frame: u64 = 0 }
+
+pub fn run(home: str, videos: str, net: std.sync.Channel<Job>, art: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { ui.WindowHost, ui.desktop.Host, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, bleed.win.Host, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let s = App { calm: bleed.win.wants_calm() }
+    s.saved = match recall(home, "state.json", false) { .Some(b) => bleed.core.read_saved(b), .None => bleed.core.Saved {} }
+    s.sources = match recall(home, "sources", true) { .Some(b) => bleed.core.read_sources(b), .None => [] }
+    s.w = s.saved.prefs.w
+    s.h = s.saved.prefs.h
+    now(mut s)
+    s.guide_from = half_hour(s.clock)
+    let first = s.saved.prefs.source
+    let known = false
+    for x in s.sources { if x.id == first { known = true } }
+    if !known { first = if s.sources.len() > 0 { s.sources[0].id } else { 0 } }
+    if first != 0 { s.open_source(first, false) }
+    s.acts.push(.Work(.Sweep { sources: [x.id for x in s.sources] }))
+
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let rig = Rig {}
+    let size = ui.Size { w: s.w, h: s.h }
+    while r.next(
+        mut s
+        { s, mut sh => shell(s, mut sh, size) }
+        { _w, s, mut v => bleed.view.root(s, mut v) }
+        { mut s, move m, mut c =>
+            // Escape leaves full screen before anything else, as in every other player.
+            if m is .Fullscreen || (s.full && s.watching && (m is .Mini || (m is .Back && s.menu == .None))) { c.fullscreen(); if !(m is .Mini) { return } }
+            // The field is drawn only after this message, so the keyboard follows a moment later.
+            if m is .Search { c.after(std.time.millis(16), .Focus(ui.key("root").child("browse").child("title").child("search").child("q"))) }
+            if m is .OpenSheet(.AddLink | .AddXtream) { c.after(std.time.millis(16), .Focus(ui.key("root").child("scrim").child("sheet").child("s").child("address").child("f"))) }
+            if m is .Focus(id) { c.focus(id); return }
+            update(mut s, move m)
+        }
+    ) {
+        if !r.is_open(ui.app.MAIN) { continue }
+        if rig.hwnd == 0 {
+            start(mut r, mut s, mut rig)
+            // For test runs: plays everything, sends nothing to the speakers.
+            if std.sys.Env.var("BLEED_SILENT") is .Some(_) { rig.player.set("ao", "null") }
+        }
+        now(mut s)
+        let changed = pump(mut s, rig)
+        loop {
+            match done.try_recv() {
+                .Ok(d) => { changed = true; if d is .Art { .. } { hang(mut r, mut s, mut rig, move d) } else { s.finish(move d) } }
+                .Err(_) => break
+            }
+        }
+        let quit = perform(mut s, mut rig, home, videos, net)
+        if quit { remember_window(mut s, rig) }
+        fetch_art(mut s, mut rig, art)
+        frame(mut s, mut rig)
+        if rig.dirty && (quit || s.ms - rig.saved_at > 1500) {
+            rig.dirty = false
+            rig.saved_at = s.ms
+            let bytes = std.bytes.of_str(std.json.encode(s.saved))
+            if quit { let _ = keep(home, "state.json", move bytes, false) } else { let _ = net.try_send(.Keep { name: "state.json", bytes, secret: false }) }
+        }
+        if quit { bleed.win.Mpv.terminate(rig.player.h); return }
+        if changed { r.invalidate_all() }
+    }
+}
+
+priv fn shell(s: App, mut sh: ui.app.Shell<ui.app.Main, Msg>, size: ui.Size) {
+    let title = match s.now { .Some(n) => "${n.title} - Bleed", .None => "Bleed" }
+    sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+        kind: .Standard { initial_size: size, min: .Some(if s.mini { ui.Size { w: 240.0, h: 135.0 } } else { ui.Size { w: 860.0, h: 560.0 } }), toolbar: .Unified { sidebar_w: 0.0 }, close: .Ask }
+        motion: if s.calm || s.saved.prefs.reduce_motion { .Reduced } else { .Full }, capacity: 2048
+    })
+    sh.on_change { i => .Resized { w: i.w, h: i.h } }
+    sh.on_close(.Quit)
+    sh.on_quit(.Quit)
+    let playing = s.now is .Some(_)
+    sh.every("tick", std.time.millis(if playing { 200 } else { 500 }), .Tick)
+}
+
+/// Sets the clocks, including where local time stands from UTC today.
+priv fn now(mut s: App) needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    let sec = ns / 1_000_000_000
+    s.ms = ns / 1_000_000
+    if s.clock == 0 || sec / 900 != s.clock / 900 {
+        let l = std.time.local(std.time.Timestamp { ns }) catch { std.sys.IoError { .. } => std.time.utc(std.time.Timestamp { ns }) }
+        let u = std.time.utc(std.time.Timestamp { ns })
+        s.zone = (std.time.days_from_civil(l.date) - std.time.days_from_civil(u.date)) * 86400 + second_of(l.time) - second_of(u.time)
+    }
+    s.clock = sec
+}
+
+priv fn second_of(t: std.time.TimeOfDay) -> i64 { t.hour.to_i64() * 3600 + t.minute.to_i64() * 60 + t.second.to_i64() }
+
+priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) needs { ui.WindowHost, bleed.win.Mpv, bleed.win.User, bleed.win.Host } {
+    r.font(bleed.view.ICONS, "Segoe Fluent Icons")
+    r.font(bleed.view.DISPLAY, "Segoe UI Variable Display", 2)
+    rig.hwnd = bleed.win.Host.hwnd_for_host(r.window_handle(ui.app.MAIN))
+    let b = bleed.win.Bounds {}
+    let _ = bleed.win.User.client(rig.hwnd, mut b)
+    rig.player = bleed.win.Player.open(rig.hwnd, b.right, b.bottom)
+    if rig.player.h == 0 { s.say("The video player did not start. Reinstall Bleed, or check that libmpv-2.dll is next to it.") }
+    let p = s.saved.prefs
+    s.set("volume", "${p.volume}")
+    s.set("mute", if p.muted { "yes" } else { "no" })
+    s.set("hwdec", if p.hardware { "auto-safe" } else { "no" })
+    s.set("deinterlace", if p.deinterlace { "yes" } else { "no" })
+    s.apply_fit()
+    s.apply_buffer()
+    if p.maximised { let _ = bleed.win.User.show(rig.hwnd, 3) }
+}
+
+/// Reads what the player did since the last turn. Returns whether the interface shows any of it.
+priv fn pump(mut s: App, rig: Rig) -> bool needs { bleed.win.Mpv, bleed.win.Kernel } {
+    let any = false
+    while rig.player.event() is .Some(e) {
+        any = true
+        if e == .Opened || e == .Showing { s.tracks = rig.player.tracks() }
+        s.on_player(e)
+    }
+    if s.now is .None { return any }
+    let was = s.snap
+    s.snap = rig.player.snapshot()
+    if s.show_stats { s.stats = numbers(rig.player); any = true }
+    any || was.buffering != s.snap.buffering || was.paused != s.snap.paused || s.controls() || s.mini
+}
+
+priv fn numbers(p: bleed.win.Player) -> Vec<(str, str)> needs { bleed.win.Mpv, bleed.win.Kernel } {
+    let hw = p.text_of("hwdec-current")
+    [
+        ("Picture", "${p.i64_of("width")} x ${p.i64_of("height")}")
+        ("Frame rate", std.text.fmt_f64_fixed(p.f64_of("estimated-vf-fps"), 2))
+        ("Video", p.text_of("video-codec"))
+        ("Decoder", if hw.len() == 0 || hw == "no" { "Processor" } else { "Graphics card (${hw})" })
+        ("Audio", p.text_of("audio-codec"))
+        ("Bitrate", "${((p.f64_of("video-bitrate") + p.f64_of("audio-bitrate")) / 1000.0).to_i64()} kbps")
+        ("Buffer", "${std.text.fmt_f64_fixed(p.f64_of("demuxer-cache-duration"), 1)} s")
+        ("Dropped", "${p.i64_of("frame-drop-count")} frames")
+    ]
+}
+
+/// Carries out what the last update asked for. Returns whether to quit.
+priv fn perform(mut s: App, mut rig: Rig, home: str, videos: str, net: std.sync.Channel<Job>) -> bool needs { ui.desktop.Host, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, std.sys.Fs } {
+    let quit = false
+    while s.acts.len() > 0 {
+        let acts = std.mem.replace(mut s.acts, [])
+        for a in move acts {
+            match move a {
+                .Work(j) => { let _ = net.try_send(move j) }
+                .Play(p) => rig.player.play(p)
+                .Stop => rig.player.stop()
+                .Set { name, value } => {
+                    if name == "stream-record" && value.len() > 0 {
+                        std.sys.Fs.make_dir_all(videos) catch { std.sys.IoError { .. } => () }
+                        rig.player.set(name, "${videos}/${value}")
+                    } else { rig.player.set(name, value) }
+                }
+                .Run(args) => rig.player.run(args)
+                // A moment later, once the window has left full screen and its smallest size has changed.
+                .Mini(_) => rig.mini_at = s.ms + 80
+                .ChooseFile => {
+                    let got = ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Choose a playlist"), allowed_extensions: ["m3u", "m3u8", "txt", "gz"] }) catch { _ => .None }
+                    if got is .Some(paths) { if paths.len() > 0 { update(mut s, .FileChosen(paths[0].clone())) } }
+                }
+                .OpenLink(u) => ui.desktop.Host.open_url(u) catch { _ => () }
+                .SaveState => rig.dirty = true
+                .SaveSources => {
+                    let bytes = std.bytes.of_str(std.json.encode(s.sources))
+                    if !keep(home, "sources", move bytes, true) { s.say("Your sources could not be saved. Check that the disk is not full.") }
+                }
+                .Quit => { quit = true; rig.dirty = true }
+            }
+        }
+    }
+    quit
+}
+
+/// Keeps the video window, titlebar and sleep setting in step with the app.
+priv fn frame(mut s: App, mut rig: Rig) needs { bleed.win.Mpv, bleed.win.User, bleed.win.Host, bleed.win.Kernel } {
+    if rig.mini_at > 0 && s.ms >= rig.mini_at { rig.mini_at = 0; shrink(mut rig, s.mini) }
+    let b = bleed.win.Bounds {}
+    if bleed.win.User.client(rig.hwnd, mut b) != 0 && b != rig.bounds { rig.bounds = b; rig.player.resize(b.right, b.bottom); let all = bleed.win.screen_of(rig.hwnd).all; s.full = b.right == all.right - all.left && b.bottom == all.bottom - all.top }
+    // Which clickable areas sit in the titlebar, and whether Windows draws its buttons.
+    let mode: u8 = if s.mini { 3 } else if !s.watching { 0 } else if s.controls() { 1 } else { 2 }
+    if mode != rig.chrome || s.w != rig.tw {
+        rig.chrome = mode
+        rig.tw = s.w
+        let right = s.w - 150.0
+        let sw = bleed.view.SEARCH_W + 84.0
+        let rects: Vec<f32> = match mode {
+            0 => [12.0, 8.0, bleed.view.TABS_W, 40.0, right - sw, 8.0, sw, 40.0]
+            1 | 2 => [8.0, 6.0, 48.0, 44.0, 0.0, 0.0, 0.0, 0.0]
+            _ => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        }
+        let _ = bleed.win.Host.titlebar(rig.hwnd, if mode == 3 { 34.0 } else { TOP }, if mode >= 2 { 5 } else { 4 }, rects, 2)
+    }
+    // A picture almost the shape of the window is cropped by those few percent, so no thin black
+    // bars are left. A wider film keeps its bars unless the person asks to fill the window.
+    let shape = s.snap.shape
+    let room = rig.bounds.right.to_f64() / std.num.max(rig.bounds.bottom, 1).to_f64()
+    let crop = s.saved.prefs.fit == .Cover || (shape > 0.0 && shape / room < 1.09 && room / shape < 1.09)
+    if crop != rig.crop { rig.crop = crop; rig.player.set("panscan", if crop { "1.0" } else { "0.0" }) }
+    // The pointer goes with the controls. Windows brings it back at the first movement.
+    let bare = s.watching && !s.controls()
+    if bare && !rig.bare { let _ = bleed.win.User.set_cursor(0) }
+    rig.bare = bare
+    let awake = s.now is .Some(_) && !s.snap.paused
+    if awake != rig.awake { rig.awake = awake; let _ = bleed.win.Kernel.keep_awake(if awake { 0x80000003 } else { 0x80000000 }) }
+}
+
+/// Keeps the size for next time, unless the window is maximised, full screen or the mini player.
+priv fn remember_window(mut s: App, rig: Rig) needs { bleed.win.User } {
+    if s.mini { return }
+    s.saved.prefs.maximised = bleed.win.User.is_zoomed(rig.hwnd) != 0
+    if s.saved.prefs.maximised || s.full { return }
+    s.saved.prefs.w = s.w
+    s.saved.prefs.h = s.h
+}
+
+/// Moves the window into the corner of the screen above other windows, or back where it was.
+priv fn shrink(mut rig: Rig, on: bool) needs { bleed.win.User } {
+    if on {
+        let _ = bleed.win.User.show(rig.hwnd, 9)
+        let b = bleed.win.Bounds {}
+        let _ = bleed.win.User.bounds(rig.hwnd, mut b)
+        rig.moved = true
+        rig.back = b
+        let area = bleed.win.screen_of(rig.hwnd).free
+        let w = (area.right - area.left) / 4
+        let h = w * 9 / 16
+        let _ = bleed.win.User.place(rig.hwnd, -1, area.right - w - 24, area.bottom - h - 24, w, h, 0x0010)
+    } else if rig.moved {
+        rig.moved = false
+        let b = rig.back
+        let _ = bleed.win.User.place(rig.hwnd, -2, b.left, b.top, b.right - b.left, b.bottom - b.top, 0x0010)
+    }
+}
+
+/// Asks for pictures now in view that were never asked for.
+priv fn fetch_art(mut s: App, mut rig: Rig, art: std.sync.Channel<Job>) {
+    rig.frame += 1
+    for w in s.wishes() {
+        let url = s.cat.str_of(w.url)
+        let key = art_key(url, w.w)
+        if s.art.contains(key) { continue }
+        if !url.starts_with("http") { s.art.insert(key, .Missing); continue }
+        if art.try_send(.Art { key, url, w: w.w, h: w.h }) is .Ok(_) { s.art.insert(key, .Asked) }
+    }
+}
+
+/// Puts a finished picture on the graphics card, and drops the oldest once there are many.
+priv fn hang(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig, move d: Done) needs { ui.WindowHost } {
+    if move d is .Art { key, image } {
+        let .Some(im) = image else { s.art.insert(key, .Missing); return }
+        let made: Option<ui.ImageId> = .None
+        r.with_window(ui.app.MAIN) { mut sh => made = .Some(sh.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64())) }
+        if made is .Some(id) {
+            s.art.insert(key, .Ready(Art { img: id, w: im.w.to_f32(), h: im.h.to_f32() }))
+            rig.used.push((key, rig.frame))
+        }
+        if rig.used.len() > ART_KEEP {
+            let keep: Vec<u64> = [art_key(s.cat.str_of(w.url), w.w) for w in s.wishes()]
+            let drop: Vec<u64> = []
+            for i in 0..ART_KEEP / 4 { if bleed.core.index_u64(keep, rig.used[i].0) is .None { drop.push(rig.used[i].0) } }
+            for k in drop {
+                if s.art.get_view(k) is .Some(.Ready(a)) { let id = a.img; r.with_window(ui.app.MAIN) { mut sh => sh.release_image(id) } }
+                let _ = s.art.remove(k)
+            }
+            rig.used.retain { u => bleed.core.index_u64(drop, u.0) is .None }
+        }
+    }
+}
+
+priv const ART_KEEP: u64 = 700

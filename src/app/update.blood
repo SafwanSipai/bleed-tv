@@ -1,0 +1,523 @@
+namespace bleed.app
+
+pub const KINDS: [bleed.core.Kind; 3] = [.Live, .Movie, .Series]
+
+pub fn App.say(mut s: App, text: str) { s.toast = .Some(Toast { text: text.clone(), until: s.ms + 3200 }) }
+
+pub fn App.pick(s: App) -> Pick { s.picks[s.screen.kind().index()] }
+
+pub fn App.item_name(s: App, i: u32) -> str { s.cat.name(i.to_u64()) }
+
+pub fn App.lane(s: App, i: u32) -> u32 { if i.to_u64() < s.lanes.len() { s.lanes[i.to_u64()] } else { bleed.core.NO_LANE } }
+
+pub fn App.active_source(s: App) -> Option<u64> {
+    for i in 0..s.sources.len() { if s.sources[i].id == s.source { return .Some(i) } }
+    .None
+}
+
+/// Rebuilds the list of one kind after its pick, the catalog or the favourites changed.
+pub fn App.relist(mut s: App, kind: bleed.core.Kind) {
+    let k = kind.index()
+    let out: Vec<u32> = []
+    match s.picks[k] {
+        .All => for i in 0..s.cat.items.len() {
+            let it = s.cat.items[i]
+            if it.kind == kind && !s.group_hidden(it.group) { out.push(i.to_u32()) }
+        }
+        .Group { g } => for i in 0..s.cat.items.len() {
+            let it = s.cat.items[i]
+            if it.kind == kind && it.group == g { out.push(i.to_u32()) }
+        }
+        .Favourites => for id in s.saved.favourites { push_known(s, id, kind, mut out) }
+        .Recent => {
+            if kind == .Live { for id in s.saved.recents { push_known(s, id, kind, mut out) } }
+            else { for m in s.saved.marks { if !m.done { push_known(s, m.item, kind, mut out) } } }
+        }
+    }
+    s.shown[k] = move out
+    if s.cursor[k] >= s.shown[k].len() { s.cursor[k] = 0 }
+}
+
+priv fn push_known(s: App, id: u64, kind: bleed.core.Kind, mut out: Vec<u32>) {
+    if s.by_id.lookup(id) is .Some(i) {
+        if s.cat.items[i.to_u64()].kind != kind { return }
+        for x in out { if x == i { return } }
+        out.push(i)
+    }
+}
+
+pub fn App.group_hidden(s: App, g: u32) -> bool {
+    if s.saved.hidden.len() == 0 { return false }
+    let gr = s.cat.groups[g.to_u64()]
+    s.saved.is_hidden(gr.kind, s.cat.str_of(gr.name))
+}
+
+/// Groups of a kind that are not hidden, in provider order.
+pub fn App.groups_of(s: App, kind: bleed.core.Kind) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..s.cat.groups.len() {
+        let g = s.cat.groups[i]
+        if g.kind == kind && g.count > 0 && !s.group_hidden(i.to_u32()) { out.push(i.to_u32()) }
+    }
+    out
+}
+
+/// Forgets the open source's channels along with everything that counts into them.
+pub fn App.empty_list(mut s: App) {
+    s.leave_mark()
+    if s.now is .Some(_) { s.end_recording(); s.now = .None; s.acts.push(.Stop) }
+    s.watching = false
+    s.before = .None
+    s.cat = bleed.core.Catalog {}
+    s.epg = bleed.core.Epg {}
+    s.lanes = []
+    s.by_id = Map.new()
+    s.picks = [.All, .All, .All]
+    s.account = .None
+    s.page = .None
+    s.detail = .None
+    s.prog = .None
+    s.query = ""
+    s.results = []
+    for k in KINDS { s.relist(k) }
+}
+
+pub fn App.open_source(mut s: App, id: u64, fresh: bool) {
+    for i in 0..s.sources.len() {
+        if s.sources[i].id != id { continue }
+        if s.source != id { s.empty_list() }
+        s.source = id
+        s.saved.prefs.source = id
+        s.loading = true
+        s.load_problem = ""
+        let source = s.sources[i].clone()
+        s.acts.push(.Work(.Load { source, fresh }))
+        s.acts.push(.SaveState)
+        return
+    }
+}
+
+pub fn App.finish(mut s: App, move d: Done) {
+    match move d {
+        .Loaded { source, cat, account, stale } => {
+            if source != s.source { return }
+            let first = s.cat.items.len() == 0
+            let playing: Option<u64> = match s.now { .Some(n) => .Some(s.cat.items[n.item.to_u64()].id), .None => .None }
+            s.cat = move cat
+            s.account = account
+            s.loading = stale
+            s.form.busy = false
+            s.by_id = Map.new()
+            for i in 0..s.cat.items.len() { s.by_id.insert(s.cat.items[i].id, i.to_u32()) }
+            s.lanes = []
+            s.page = .None
+            s.prog = .None
+            // Group numbers belong to one catalog, so a group picked before a reload is gone.
+            for i in 0..3u64 { if s.picks[i] is .Group { .. } { s.picks[i] = .All } }
+            for k in KINDS { s.relist(k) }
+            s.keep_playing(playing)
+            s.search_now()
+            if s.sheet != .Settings { s.sheet = .None }
+            if first { s.land() }
+            s.ask_guide(!stale)
+        }
+        .Unchanged { source } => if source == s.source { s.loading = false; s.ask_guide(true) }
+        .LoadFailed { source, why } => {
+            if source != s.source { return }
+            s.loading = false
+            s.form.busy = false
+            s.load_problem = why.clone()
+            if s.cat.items.len() > 0 { s.say("Could not refresh. Showing the saved list.") }
+        }
+        .Guide { source, epg, lanes } => {
+            if source != s.source || lanes.len() != s.cat.items.len() { return }
+            s.epg = move epg
+            s.lanes = move lanes
+            s.prog = .None
+            s.guide_loading = false
+            s.guide_problem = ""
+        }
+        .GuideFailed { source, why } => if source == s.source { s.guide_loading = false; s.guide_problem = why }
+        .Detail { key, detail } => {
+            let .Some(p) = s.page else { return }
+            if s.cat.items[p.to_u64()].id != key { return }
+            s.detail_busy = false
+            s.detail = move detail
+            s.first_season()
+        }
+        .Art { .. } => ()
+    }
+}
+
+/// Points the player at the same item in a reloaded catalog.
+pub fn App.keep_playing(mut s: App, playing: Option<u64>) {
+    let .Some(id) = playing else { return }
+    let found = s.by_id.lookup(id)
+    if found is .Some(i) { if s.now is .Some(n) { let m = n.clone(); m.item = i; s.now = .Some(move m) } }
+    else { s.now = .None; s.watching = false; s.acts.push(.Stop) }
+    s.before = .None
+}
+
+/// Chooses what a freshly opened source shows first.
+pub fn App.land(mut s: App) {
+    if s.cat.count(.Live) == 0 { s.screen = if s.cat.count(.Movie) > 0 { .Movies } else { .Series } }
+    if s.screen != .Live { return }
+    if s.by_id.lookup(s.saved.prefs.channel) is .Some(i) {
+        s.point_at(i)
+        if s.saved.prefs.resume_channel && s.now is .None { s.start(i) }
+    }
+}
+
+pub fn App.ask_guide(mut s: App, fresh: bool) {
+    let .Some(i) = s.active_source() else { return }
+    let named = s.sources[i].guide.clone()
+    let url = if named.len() > 0 { named } else if s.cat.login is .Some(l) { l.guide() } else { s.cat.str_of(s.cat.epg_url) }
+    if url.len() == 0 { s.guide_problem = "This source has no TV guide."; return }
+    s.guide_loading = true
+    let who = [(it.epg, it.name) for it in s.cat.items]
+    let text = s.cat.text.clone()
+    let agent = s.sources[i].agent.clone()
+    s.acts.push(.Work(.Guide { source: s.source, url, agent, fresh, text, who }))
+}
+
+pub const ROW: f32 = 56.0
+pub const GROUP_ROW: f32 = 36.0
+
+/// Height of a scrolled area and of its content.
+pub fn App.extent(s: App, p: Pane) -> (f32, f32) {
+    match p {
+        .Groups => (s.h - TOP - 28.0, (s.groups_of(s.screen.kind()).len() + 3).to_f32() * GROUP_ROW)
+        .Channels => (s.h - TOP - 28.0, s.shown[0].len().to_f32() * ROW)
+        .GuideRows => (s.guide_h(), s.shown[0].len().to_f32() * GUIDE_ROW)
+        .Posters => {
+            let g = s.poster_grid()
+            (s.h - TOP - 28.0, ((s.shown[s.screen.kind().index()].len() + g.cols - 1) / g.cols).to_f32() * g.row_h + 24.0)
+        }
+        .Parts => (s.h - TOP - 28.0, s.season_parts().len().to_f32() * PART_ROW + PAGE_HEAD)
+        .Results => (s.h - TOP - 28.0, s.results.len().to_f32() * ROW)
+        .Days | .Tracks => (400.0, 400.0)
+    }
+}
+
+pub fn App.clamp_scroll(s: App, p: Pane, y: f32) -> f32 {
+    let (view, all) = s.extent(p)
+    let most = if all > view { all - view } else { 0.0 }
+    if y < 0.0 { 0.0 } else if y > most { most } else { y }
+}
+
+/// Scrolls just enough to show row `at`.
+pub fn App.reveal(mut s: App, p: Pane, at: u64) {
+    let (view, _) = s.extent(p)
+    let (row, col) = match p {
+        .Groups => (GROUP_ROW, 1u64)
+        .GuideRows => (GUIDE_ROW, 1u64)
+        .Posters => { let g = s.poster_grid(); (g.row_h, g.cols) }
+        .Parts => (PART_ROW, 1u64)
+        _ => (ROW, 1u64)
+    }
+    let top = (at / col).to_f32() * row + if p == .Parts { PAGE_HEAD } else { 0.0 }
+    let y = s.scroll[p.at()]
+    if top < y { y = top - if p == .Channels { row } else { 0.0 } }
+    else if top + row > y + view { y = top + row - view + if p == .Channels { row } else { 0.0 } }
+    s.scroll[p.at()] = s.clamp_scroll(p, y)
+}
+
+pub fn App.pane(s: App) -> Pane {
+    match s.screen { .Live => .Channels, .Guide => .GuideRows, .Movies | .Series => .Posters }
+}
+
+/// Starts a channel or movie; shows need an episode, see `start_part`.
+pub fn App.start(mut s: App, i: u32) {
+    let it = s.cat.items[i.to_u64()]
+    if it.kind == .Series { return }
+    s.leave_mark()
+    if s.now is .Some(n) { if n.kind == .Live && n.item != i { s.before = .Some(n.item) } }
+    let url = s.cat.address(it.kind, s.cat.str_of(it.url))
+    s.now = .Some(Now { item: i, kind: it.kind, key: it.id, title: s.item_name(i), url: url.clone() })
+    if it.kind == .Live {
+        s.saved.visit(it.id)
+        s.saved.prefs.channel = it.id
+        s.send(url, 0.0)
+    } else { s.send(url, s.saved.resume_at(it.id)) }
+    s.point_at(i)
+    s.acts.push(.SaveState)
+}
+
+/// Moves the selection to an item, when the list on show holds it.
+pub fn App.point_at(mut s: App, i: u32) {
+    let k = s.cat.items[i.to_u64()].kind.index()
+    for at in 0..s.shown[k].len() { if s.shown[k][at] == i { s.cursor[k] = at; if k == 0 { s.reveal(.Channels, at); s.reveal(.GuideRows, at) }; return } }
+}
+
+pub fn part_key(show: u64, url: str) -> u64 {
+    let id: Vec<u8> = []
+    id.push_u64_le(show)
+    bleed.core.stable_id(id, std.bytes.of_str(url))
+}
+
+/// Starts one episode of the show whose page is open.
+pub fn App.start_part(mut s: App, at: u32) {
+    let .Some(page) = s.page else { return }
+    let .Some(d) = s.detail else { return }
+    s.play_part(page, d.parts.clone(), at)
+}
+
+/// Starts episode `at` of `parts`, which the player keeps so the next one can follow by itself
+/// whatever page is open by then.
+pub fn App.play_part(mut s: App, page: u32, move parts: Vec<bleed.core.Part>, at: u32) {
+    if at.to_u64() >= parts.len() { return }
+    let part = parts[at.to_u64()].clone()
+    let it = s.cat.items[page.to_u64()]
+    s.leave_mark()
+    let key = part_key(it.id, part.url)
+    let url = s.cat.address(.Series, part.url)
+    let line = "Season ${part.season}, episode ${part.number}"
+    s.now = .Some(Now { item: page, kind: .Series, key, title: s.item_name(page), line, part: .Some(at), parts: move parts, url: url.clone() })
+    s.send(url, s.saved.resume_at(key))
+}
+
+/// Replays a programme that has started or ended.
+pub fn App.start_slot(mut s: App, i: u32, prog: u64) {
+    let it = s.cat.items[i.to_u64()]
+    let p = s.epg.progs[prog]
+    let end = if p.end > s.clock { s.clock } else { p.end }
+    let .Some(url) = s.cat.replay(it, p.start, end, s.clock) else { s.say("This channel has no recordings to watch."); return }
+    s.leave_mark()
+    s.now = .Some(Now { item: i, kind: .Live, key: it.id, title: s.epg.str_of(p.title), line: s.item_name(i), slot: .Some(Slot { start: p.start, end: p.end }), url: url.clone() })
+    s.send(url, 0.0)
+    s.prog = .None
+}
+
+/// Whether a programme can be replayed: it has started and is within the channel's archive.
+pub fn App.can_replay(s: App, i: u32, p: bleed.core.Prog) -> bool {
+    let it = s.cat.items[i.to_u64()]
+    let days: i64 = if it.catchup_days > 0 { it.catchup_days.to_i64() } else { 3 }
+    it.catchup != .None && p.start < s.clock && p.start > s.clock - days * 86400
+}
+
+pub fn App.send(mut s: App, url: str, start: f64) {
+    let .Some(n) = s.now else { return }
+    let it = s.cat.items[n.item.to_u64()]
+    let own = s.cat.str_of(it.user_agent)
+    let agent = if own.len() > 0 { own } else if s.active_source() is .Some(i) { s.sources[i].agent.clone() } else { "" }
+    s.snap = bleed.win.Snapshot {}
+    s.tracks = []
+    s.speed = 1.0
+    s.end_recording()
+    s.menu = .None
+    s.seeking = .None
+    s.acts.push(.Play(bleed.win.Playing { url: url.clone(), agent, referrer: s.cat.str_of(it.referrer), start }))
+}
+
+/// Remembers where a movie or episode was left.
+pub fn App.leave_mark(mut s: App) {
+    let .Some(n) = s.now else { return }
+    if n.kind == .Live || !(n.phase == .Showing) || s.snap.dur <= 0.0 { return }
+    let title = if n.line.len() > 0 { n.line.clone() } else { "" }
+    let item = s.cat.items[n.item.to_u64()].id
+    let key = n.key
+    s.saved.mark(bleed.core.Mark { id: key, item, title, pos: s.snap.pos, dur: s.snap.dur, at: s.clock })
+    if s.picks[n.kind.index()] == .Recent { s.relist(n.kind) }
+    s.acts.push(.SaveState)
+}
+
+priv const TRIES: u32 = 6
+
+pub fn App.on_player(mut s: App, e: bleed.win.PlayerEvent) {
+    let .Some(n) = s.now else { return }
+    let live = n.kind == .Live && n.slot is .None
+    match e {
+        .Opened => ()
+        .Showing => s.set_phase(.Showing)
+        .Ended => {
+            if live { s.retry_later(0); return }
+            if n.kind != .Live { s.saved.mark(bleed.core.Mark { id: n.key, item: s.cat.items[n.item.to_u64()].id, title: n.line.clone(), pos: s.snap.dur, dur: s.snap.dur, at: s.clock }); s.acts.push(.SaveState) }
+            if n.next_part() is .Some(next) { let (show, parts) = (n.item, n.parts.clone()); s.play_part(show, move parts, next); return }
+            s.now = .None
+            s.watching = false
+        }
+        .Failed { code } => {
+            if live && !n.swapped { if other_container(s, n) is .Some(url) {
+                let m = n.clone()
+                m.swapped = true
+                m.url = url.clone()
+                s.now = .Some(move m)
+                s.send(url, 0.0)
+                return
+            } }
+            if live { s.retry_later(code) } else { s.set_phase(.Stuck { code }) }
+        }
+    }
+}
+
+pub fn App.set_phase(mut s: App, p: Phase) { if s.now is .Some(n) { let m = n.clone(); m.phase = p; s.now = .Some(move m) } }
+
+/// Waits one second longer after each failure, then gives up and says so.
+pub fn App.retry_later(mut s: App, code: i32) {
+    let .Some(n) = s.now else { return }
+    let tries: u32 = match n.phase { .Retrying { tries, .. } => tries + 1, _ => 1 }
+    if tries > TRIES { s.set_phase(.Stuck { code }) } else { s.set_phase(.Retrying { tries, at: s.clock + tries.to_i64() }) }
+}
+
+/// Some panels serve only one of the two live containers.
+priv fn other_container(s: App, n: Now) -> Option<str> {
+    if s.cat.login is .None { return .None }
+    if n.url.ends_with(".ts") { .Some("${n.url[0..n.url.len() - 3]}.m3u8") } else { .None }
+}
+
+/// The episode after the one playing.
+pub fn Now.next_part(n: Now) -> Option<u32> {
+    let .Some(at) = n.part else { return .None }
+    if at.to_u64() + 1 < n.parts.len() { .Some(at + 1) } else { .None }
+}
+
+/// Indices into the open show's episodes that belong to the chosen season.
+pub fn App.season_parts(s: App) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if s.detail is .Some(d) { for i in 0..d.parts.len() { if d.parts[i].season == s.season { out.push(i.to_u32()) } } }
+    out
+}
+
+pub fn App.seasons(s: App) -> Vec<u16> {
+    let out: Vec<u16> = []
+    if s.detail is .Some(d) { for p in d.parts { if out.len() == 0 || out[out.len() - 1] != p.season { out.push(p.season) } } }
+    out
+}
+
+/// Opens on the season being watched, else the first real one; season 0 holds specials.
+pub fn App.first_season(mut s: App) {
+    let all = s.seasons()
+    if all.len() == 0 { return }
+    s.season = if all[0] == 0 && all.len() > 1 { all[1] } else { all[0] }
+    if s.resume_part() is .Some(i) { if s.detail is .Some(d) { s.season = d.parts[i.to_u64()].season } }
+}
+
+/// The episode to continue with: the last one left unfinished, or the one after the last finished.
+pub fn App.resume_part(s: App) -> Option<u32> {
+    let .Some(page) = s.page else { return .None }
+    let .Some(d) = s.detail else { return .None }
+    let show = s.cat.items[page.to_u64()].id
+    for m in s.saved.marks {
+        if m.item != show { continue }
+        for i in 0..d.parts.len() {
+            if part_key(show, d.parts[i].url) != m.id { continue }
+            if !m.done { return .Some(i.to_u32()) }
+            return if i + 1 < d.parts.len() { .Some(i.to_u32() + 1) } else { .None }
+        }
+    }
+    .None
+}
+
+pub fn App.open_page(mut s: App, i: u32) {
+    let it = s.cat.items[i.to_u64()]
+    s.page = .Some(i)
+    s.detail = .None
+    s.scroll[Pane.Parts.at()] = 0.0
+    s.season = 0
+    if s.cat.login is .Some(l) {
+        let id = s.cat.str_of(it.url)
+        let bare = id.split(".")[0].clone()
+        let url = l.api(if it.kind == .Movie { "get_vod_info&vod_id=${bare}" } else { "get_series_info&series_id=${bare}" })
+        let agent = if s.active_source() is .Some(k) { s.sources[k].agent.clone() } else { "" }
+        s.detail_busy = true
+        s.acts.push(.Work(.Detail { key: it.id, url, agent }))
+    } else {
+        let d = bleed.core.Detail {}
+        for e in s.cat.episodes {
+            if e.show == i { d.parts.push(bleed.core.Part { season: e.season, number: e.number, title: own_title(s.item_name(i), s.cat.str_of(e.title)), url: s.cat.str_of(e.url) }) }
+        }
+        d.parts.sort_by { a, b => if a.season != b.season { a.season.cmp(b.season) } else { a.number.cmp(b.number) } }
+        s.detail_busy = false
+        s.detail = .Some(move d)
+        s.first_season()
+    }
+}
+
+/// What an episode is called once the show's name and its number are taken off: `Wren S01E02 Home`
+/// gives `Home`, and `Wren S01E02` gives nothing.
+pub fn own_title(show: str, full: str) -> str {
+    if !full.starts_with(show) { return full.clone() }
+    let rest = full[show.len()..full.len()].trim().clone()
+    let words = rest.split(" ")
+    let first = std.bytes.of_str(words[0])
+    if first.len() < 4 || (first[0] != 'S' && first[0] != 's') || first[1] < '0' || first[1] > '9' { return full.clone() }
+    let out: str = ""
+    for i in 1..words.len() { if i == 1 && words[i] == "-" { continue }; if out.len() > 0 { out.push(" ") }; out.push(words[i]) }
+    out
+}
+
+/// Names first, then programmes on air or next on channels whose name did not match.
+pub fn App.search_now(mut s: App) {
+    let hits: Vec<Hit> = [Hit { item: i, via: .Name } for i in bleed.core.search(s.cat, s.query, .None, 300)]
+    let words = bleed.core.words(s.query)
+    if words.len() > 0 && s.query.len() > 2 && s.lanes.len() == s.cat.items.len() {
+        let more: u64 = 0
+        for i in 0..s.cat.items.len() {
+            if s.lanes[i] == bleed.core.NO_LANE || more >= 60 { continue }
+            let .Some(at) = s.epg.seek(s.lanes[i], s.clock) else { continue }
+            for k in 0..2u64 {
+                if at + k >= s.epg.progs.len() { break }
+                let title = [std.text.ascii_lower(b) for b in std.bytes.of_str(s.epg.str_of(s.epg.progs[at + k].title))]
+                if bleed.core.score(title, words) > 0 { hits.push(Hit { item: i.to_u32(), via: if s.epg.progs[at + k].start <= s.clock { .OnNow } else { .OnNext } }); more += 1; break }
+            }
+        }
+    }
+    s.results = move hits
+    s.result_at = 0
+    s.scroll[Pane.Results.at()] = 0.0
+}
+
+pub fn App.zap(mut s: App, by: i64) {
+    let list = s.shown[0].clone()
+    if list.len() == 0 { return }
+    let at: i64 = s.cursor[0].to_i64()
+    if s.now is .Some(n) { for i in 0..list.len() { if list[i] == n.item { at = i.to_i64() } } }
+    let count = list.len().to_i64()
+    let next = ((at + by) % count + count) % count
+    s.cursor[0] = next.to_u64()
+    s.start(list[next.to_u64()])
+}
+
+/// Tunes to a typed channel number: the provider's own, or the place in the list.
+pub fn App.tune(mut s: App) {
+    let d = std.bytes.of_str(s.digits)
+    let n = bleed.core.span_u64(d, bleed.core.Span.new(0, d.len()))
+    s.digits = ""
+    for i in 0..s.cat.items.len() {
+        let it = s.cat.items[i]
+        if it.kind == .Live && it.number.to_u64() == n && n > 0 { s.start(i.to_u32()); return }
+    }
+    if n > 0 && n <= s.shown[0].len() { let i = s.shown[0][n - 1]; s.start(i) } else { s.say("There is no channel ${n}.") }
+}
+
+pub fn App.tick(mut s: App) {
+    if s.toast is .Some(t) { if s.ms > t.until { s.toast = .None } }
+    if s.digits.len() > 0 && s.ms - s.digits_at > 1300 { s.tune() }
+    if s.sleep_at > 0 && s.clock >= s.sleep_at { s.sleep_at = 0; s.leave_mark(); s.now = .None; s.watching = false; s.acts.push(.Stop); s.say("Sleep timer ended.") }
+    if s.now is .Some(n) { if n.phase is .Retrying { at, .. } { if s.clock >= at {
+        let url = n.url.clone()
+        let keep = n.phase
+        s.send(url, 0.0)
+        s.set_phase(match keep { .Retrying { tries, .. } => .Retrying { tries, at: s.clock + 25 }, p => p })
+    } } }
+    for i in 0..s.saved.reminders.len() {
+        let r = s.saved.reminders[i].clone()
+        if r.start - 60 <= s.clock {
+            s.saved.reminders.retain { x => !(x.item == r.item && x.start == r.start) }
+            s.acts.push(.SaveState)
+            if r.start + 600 > s.clock { if s.by_id.lookup(r.item) is .Some(item) {
+                s.toast = .Some(Toast { text: "${r.title} is starting on ${r.channel}.", until: s.ms + 20000, label: "Watch", undo: .Some(.Play { item }) })
+            } }
+            break
+        }
+    }
+}
+
+/// How long the controls stay after the last movement, in milliseconds.
+pub const LINGER: i64 = 2600
+
+/// Whether watch mode is showing its controls.
+pub fn App.controls(s: App) -> bool {
+    if !s.watching { return false }
+    s.ms - s.stirred < LINGER || s.menu != .None || s.seeking is .Some(_) || (s.snap.paused && s.now is .Some(_))
+}

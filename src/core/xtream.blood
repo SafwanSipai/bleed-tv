@@ -1,0 +1,347 @@
+/// Reads the Xtream Codes player API. Panels disagree on types (numbers arrive as strings, lists
+/// as objects, anything as null), so every field is read loosely and a bad entry is skipped.
+namespace bleed.core
+
+@derive(Show) pub struct Login {
+    /// `scheme://host:port`, without a trailing slash.
+    base: str
+    user: str
+    pass: str
+    /// Seconds the panel's own clock is ahead of UTC; its catch-up addresses use that clock.
+    zone: i64 = 0
+}
+
+@derive(Show) pub struct Account {
+    allowed: bool = false
+    status: str = ""
+    message: str = ""
+    /// Unix seconds; zero when the account does not expire.
+    expires: i64 = 0
+    max_streams: u32 = 0
+    zone: i64 = 0
+}
+
+pub struct Part {
+    season: u16
+    number: u16
+    title: str
+    /// As `Item.url`: complete for a playlist, `<id>.<extension>` for Xtream.
+    url: str
+    plot: str = ""
+    still: str = ""
+    secs: u32 = 0
+}
+
+/// What a provider knows about one movie or show beyond its list entry.
+pub struct Detail {
+    plot: str = ""
+    cast: str = ""
+    director: str = ""
+    genre: str = ""
+    released: str = ""
+    backdrop: str = ""
+    cover: str = ""
+    rating: u16 = 0
+    secs: u32 = 0
+    parts: Vec<Part> = []
+}
+
+pub fn Login.api(l: Login, action: str) -> str {
+    let s = l.base.clone()
+    s.push("/player_api.php?username=")
+    s.push(escape(l.user))
+    s.push("&password=")
+    s.push(escape(l.pass))
+    if action.len() > 0 { s.push("&action="); s.push(action) }
+    s
+}
+
+pub fn Login.guide(l: Login) -> str {
+    "${l.base}/xmltv.php?username=${escape(l.user)}&password=${escape(l.pass)}"
+}
+
+/// Percent-encodes everything but the unreserved characters.
+pub fn escape(s: str) -> str {
+    let hex = b"0123456789ABCDEF"
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) {
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' { out.push(b) }
+        else { out.push('%'); out.push(hex[(b >> 4).to_u64()]); out.push(hex[(b & 15).to_u64()]) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Accepts what people paste: a bare host, a host with a port, or any full address on the panel.
+/// An address that carries `username=` and `password=` fills those in too.
+pub fn read_login(address: str, user: str, pass: str) -> Option<Login> {
+    let d = std.bytes.of_str(address.trim())
+    if d.len() == 0 { return .None }
+    let from: u64 = 0
+    let scheme = "http://"
+    if starts_fold(d, 0, b"https://") { from = 8; scheme = "https://" }
+    else if starts_fold(d, 0, b"http://") { from = 7 }
+    let e = std.bytes.find_byte(d, from, d.len(), '/')
+    let q = std.bytes.find_byte(d, from, e, '?')
+    if q <= from { return .None }
+    for i in from..q { if d[i] <= 32 || d[i] == '@' { return .None } }
+    let base = "${scheme}${std.text.from_utf8_lossy(d.view_range(from, q))}"
+    let u = user.trim().clone()
+    let p = pass.trim().clone()
+    if u.len() == 0 { u = query_value(d, b"username=") }
+    if p.len() == 0 { p = query_value(d, b"password=") }
+    if u.len() == 0 || p.len() == 0 { return .None }
+    .Some(Login { base, user: u, pass: p })
+}
+
+priv fn query_value(d: [u8], key: [u8]) -> str {
+    let i = std.bytes.find(d, 0, d.len, key)
+    if i >= d.len { return "" }
+    let a = i + key.len
+    let e = std.bytes.find_byte(d, a, d.len, '&')
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, std.text.from_utf8_lossy(d[a..e]))
+    out
+}
+
+/// The next value as text, whatever its JSON type; empty for null and for nested values.
+priv fn loose(mut p: std.json.Pull) -> Vec<u8> fails { std.json.Bad } {
+    match p.peek_kind()? {
+        .Str => std.bytes.of_str(p.read_str()?)
+        .Null | .Array | .Object => { p.skip_value()?; [] }
+        .Number | .Bool => {
+            let raw = p.read_raw()?
+            let out: Vec<u8> = []
+            out.push_bytes(raw)
+            out
+        }
+    }
+}
+
+priv fn loose_str(mut p: std.json.Pull) -> str fails { std.json.Bad } { std.text.from_utf8_lossy(loose(mut p)?).trim().clone() }
+
+priv fn loose_int(mut p: std.json.Pull) -> u64 fails { std.json.Bad } {
+    let v = loose(mut p)?
+    span_u64(v, Span.new(0, v.len()))
+}
+
+/// A rating out of ten, times ten.
+priv fn loose_rating(mut p: std.json.Pull) -> u16 fails { std.json.Bad } {
+    let v = loose(mut p)?
+    let whole = span_u64(v, Span.new(0, v.len()))
+    let dot = std.bytes.find_byte(v, 0, v.len(), '.')
+    let tenth = if dot + 1 < v.len() && std.text.is_ascii_digit(v[dot + 1]) { (v[dot + 1] - '0').to_u64() } else { 0 }
+    let r = whole * 10 + tenth
+    if r > 100 { 0 } else { r.to_u16() }
+}
+
+priv fn key_is(raw: [u8], want: [u8]) -> bool { std.bytes.cmp(raw, want) is .Equal }
+
+pub fn parse_account(json: [u8]) -> Option<Account> {
+    account(json) catch { std.json.Bad { .. } => .None }
+}
+
+priv fn account(json: [u8]) -> Option<Account> fails { std.json.Bad } {
+    let p = std.json.Pull.new(json)
+    let a = Account {}
+    let seen = false
+    let stamp: i64 = 0
+    let wall: i64 = 0
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if key_is(k, b"user_info") && p.peek_kind()? is .Object {
+            seen = true
+            p.enter_object()?
+            while p.next_field_key()? is .Some(f) {
+                if key_is(f, b"auth") { a.allowed = loose_int(mut p)? == 1 }
+                else if key_is(f, b"status") { a.status = loose_str(mut p)? }
+                else if key_is(f, b"message") { a.message = loose_str(mut p)? }
+                else if key_is(f, b"exp_date") { a.expires = loose_int(mut p)?.to_i64() }
+                else if key_is(f, b"max_connections") { a.max_streams = loose_int(mut p)?.to_u32() }
+                else { p.skip_value()? }
+            }
+        } else if key_is(k, b"server_info") && p.peek_kind()? is .Object {
+            p.enter_object()?
+            while p.next_field_key()? is .Some(f) {
+                if key_is(f, b"timestamp_now") { stamp = loose_int(mut p)?.to_i64() }
+                else if key_is(f, b"time_now") {
+                    let digits: Vec<u8> = []
+                    for b in loose(mut p)? { if std.text.is_ascii_digit(b) { digits.push(b) } }
+                    wall = xmltv_time(digits) ?? 0
+                } else { p.skip_value()? }
+            }
+        } else { p.skip_value()? }
+    }
+    // Rounded to a quarter hour, so a slow reply does not read as a time zone.
+    if stamp > 0 && wall > 0 { a.zone = ((wall - stamp + 86400 + 450) / 900) * 900 - 86400 }
+    if seen { .Some(a) } else { .None }
+}
+
+/// Category ids to names, in the panel's order.
+pub fn parse_categories(json: [u8], mut c: Catalog) -> Map<Vec<u8>, Span> {
+    let out: Map<Vec<u8>, Span> = Map.new()
+    categories(json, mut c, mut out) catch { std.json.Bad { .. } => () }
+    out
+}
+
+priv fn categories(json: [u8], mut c: Catalog, mut out: Map<Vec<u8>, Span>) fails { std.json.Bad } {
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(kind) {
+        if !(kind is .Object) { p.skip_value()?; continue }
+        let id: Vec<u8> = []
+        let name = Span {}
+        p.enter_object()?
+        while p.next_field_key()? is .Some(k) {
+            if key_is(k, b"category_id") { id = loose(mut p)? }
+            else if key_is(k, b"category_name") { name = c.push_text(loose(mut p)?) }
+            else { p.skip_value()? }
+        }
+        if id.len() > 0 && !name.is_empty() { out.insert(move id, trim(c.text, name)) }
+    }
+}
+
+/// Adds one of the three list responses to `c`. Returns how many entries it added; entries read
+/// before a syntax error are kept.
+pub fn add_streams(json: [u8], kind: Kind, cats: Map<Vec<u8>, Span>, mut c: Catalog, mut gx: GroupIndex) -> u64 {
+    let before = c.items.len()
+    streams(json, kind, cats, mut c, mut gx) catch { std.json.Bad { .. } => () }
+    c.items.len() - before
+}
+
+priv fn streams(json: [u8], kind: Kind, cats: Map<Vec<u8>, Span>, mut c: Catalog, mut gx: GroupIndex) fails { std.json.Bad } {
+    let none = c.push_text(b"Ungrouped")
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(ek) {
+        if !(ek is .Object) { p.skip_value()?; continue }
+        let it = Item { id: 0, name: Span {}, url: Span {}, kind }
+        let sid: Vec<u8> = []
+        let ext: Vec<u8> = []
+        let cat: Vec<u8> = []
+        let archive = false
+        p.enter_object()?
+        while p.next_field_key()? is .Some(k) {
+            if key_is(k, b"name") { let n = c.push_text(loose(mut p)?); it.name = trim(c.text, n) }
+            else if key_is(k, b"stream_id") || key_is(k, b"series_id") { sid = loose(mut p)? }
+            else if key_is(k, b"stream_icon") || key_is(k, b"cover") { it.logo = c.push_text(loose(mut p)?) }
+            else if key_is(k, b"epg_channel_id") { it.epg = c.push_text(loose(mut p)?) }
+            else if key_is(k, b"category_id") { cat = loose(mut p)? }
+            else if key_is(k, b"container_extension") { ext = loose(mut p)? }
+            else if key_is(k, b"num") { it.number = loose_int(mut p)?.to_u32() }
+            else if key_is(k, b"added") || key_is(k, b"last_modified") { it.added = loose_int(mut p)?.to_i64() }
+            else if key_is(k, b"rating") { it.rating = loose_rating(mut p)? }
+            else if key_is(k, b"tv_archive") { archive = loose_int(mut p)? == 1 }
+            else if key_is(k, b"tv_archive_duration") { it.catchup_days = days_of(loose_int(mut p)?) }
+            else { p.skip_value()? }
+        }
+        if !plain_id(sid) || it.name.is_empty() { continue }
+        if archive && it.catchup_days > 0 { it.catchup = .Xtream } else { it.catchup_days = 0 }
+        it.id = stable_id(sid, [kind.index().to_u8()])
+        if kind != .Series {
+            sid.push('.')
+            sid.push_bytes(if kind == .Live { "ts" } else { extension(ext) })
+        }
+        it.url = c.push_text(sid)
+        let g = match cats.lookup(cat) { .Some(s) => s, .None => none }
+        it.group = gx.find(mut c, g, kind)
+        c.items.push(it)
+    }
+}
+
+priv fn days_of(n: u64) -> u16 { if n > 365 { 365 } else { n.to_u16() } }
+
+/// Ids and extensions become part of an address, so only plain ones are accepted.
+priv fn plain_id(s: [u8]) -> bool {
+    if s.len == 0 || s.len > 24 { return false }
+    for b in s { if !std.text.is_ascii_alnum(b) { return false } }
+    true
+}
+
+pub fn parse_detail(json: [u8]) -> Detail {
+    let d = Detail {}
+    detail(json, mut d) catch { std.json.Bad { .. } => () }
+    d.parts.sort_by { a, b => if a.season != b.season { a.season.cmp(b.season) } else { a.number.cmp(b.number) } }
+    d
+}
+
+priv fn detail(json: [u8], mut d: Detail) fails { std.json.Bad } {
+    let p = std.json.Pull.new(json)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        let kind = p.peek_kind()?
+        if key_is(k, b"info") && kind is .Object { info(mut p, mut d)? }
+        else if key_is(k, b"episodes") && kind is .Object {
+            p.enter_object()?
+            while p.next_field_key()? is .Some(s) {
+                let season = span_u64(s, Span.new(0, s.len))
+                parts(mut p, season, mut d)?
+            }
+        } else if key_is(k, b"episodes") && kind is .Array {
+            p.enter_array()?
+            while p.next_elem_kind()? is .Some(_) { parts(mut p, 1, mut d)? }
+        } else { p.skip_value()? }
+    }
+}
+
+priv fn info(mut p: std.json.Pull, mut d: Detail) fails { std.json.Bad } {
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if key_is(k, b"plot") || key_is(k, b"description") { let v = loose_str(mut p)?; if v.len() > d.plot.len() { d.plot = v } }
+        else if key_is(k, b"cast") { d.cast = loose_str(mut p)? }
+        else if key_is(k, b"director") { d.director = loose_str(mut p)? }
+        else if key_is(k, b"genre") { d.genre = loose_str(mut p)? }
+        else if key_is(k, b"releaseDate") || key_is(k, b"releasedate") || key_is(k, b"release_date") {
+            let v = loose_str(mut p)?
+            if v.len() > 0 { d.released = v }
+        }
+        else if key_is(k, b"cover") || key_is(k, b"movie_image") || key_is(k, b"cover_big") {
+            let v = loose_str(mut p)?
+            if v.len() > 0 { d.cover = v }
+        }
+        else if key_is(k, b"rating") { d.rating = loose_rating(mut p)? }
+        else if key_is(k, b"duration_secs") { d.secs = loose_int(mut p)?.to_u32() }
+        else if key_is(k, b"backdrop_path") {
+            if p.peek_kind()? is .Array {
+                p.enter_array()?
+                while p.next_elem_kind()? is .Some(_) {
+                    let v = loose_str(mut p)?
+                    if d.backdrop.len() == 0 { d.backdrop = v }
+                }
+            } else { d.backdrop = loose_str(mut p)? }
+        } else { p.skip_value()? }
+    }
+}
+
+priv fn parts(mut p: std.json.Pull, season: u64, mut d: Detail) fails { std.json.Bad } {
+    if !(p.peek_kind()? is .Array) { p.skip_value()?; return }
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(ek) {
+        if !(ek is .Object) { p.skip_value()?; continue }
+        let id: Vec<u8> = []
+        let ext: Vec<u8> = []
+        let e = Part { season: days_of(season), number: 0, title: "", url: "" }
+        p.enter_object()?
+        while p.next_field_key()? is .Some(k) {
+            if key_is(k, b"id") { id = loose(mut p)? }
+            else if key_is(k, b"episode_num") { e.number = loose_int(mut p)?.to_u16() }
+            else if key_is(k, b"title") { e.title = loose_str(mut p)? }
+            else if key_is(k, b"container_extension") { ext = loose(mut p)? }
+            else if key_is(k, b"info") && p.peek_kind()? is .Object {
+                p.enter_object()?
+                while p.next_field_key()? is .Some(f) {
+                    if key_is(f, b"plot") { e.plot = loose_str(mut p)? }
+                    else if key_is(f, b"movie_image") { e.still = loose_str(mut p)? }
+                    else if key_is(f, b"duration_secs") { e.secs = loose_int(mut p)?.to_u32() }
+                    else { p.skip_value()? }
+                }
+            } else { p.skip_value()? }
+        }
+        if !plain_id(id) { continue }
+        id.push('.')
+        id.push_bytes(extension(ext))
+        e.url = std.text.from_utf8_lossy(id)
+        d.parts.push(move e)
+    }
+}
+
+priv fn extension(ext: [u8]) -> str { if plain_id(ext) { std.text.from_utf8_lossy(ext) } else { "mp4" } }

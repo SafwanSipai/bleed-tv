@@ -1,0 +1,185 @@
+/// Settings, the forms for adding a source, shortcuts and about.
+namespace bleed.view
+
+pub fn sheets(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, t: f32) {
+    let scrim = v.style(ui.Style { bg: .Some(veil(0.62 * t)), overlay: true })
+    let h = std.num.min(s.h - 60.0, match s.sheet { .Settings => 640.0, .Shortcuts => 560.0, .About => 420.0, .AddXtream => 446.0, .EditSource { id } => if is_login(s, id) { 590.0 } else { 426.0 }, _ => 304.0 } + if s.form.problem.len() > 0 { 27.0 } else { 0.0 })
+    v.col("scrim", ui.Box { style: scrim, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        // A sheet covers the window, which switches off the keys declared at the root.
+        v.key(.Escape, ui.Mods {}, .Back)
+        v.key(.F { n: 11 }, ui.Mods {}, .Fullscreen)
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(24, 24, 27, 1.0)), radius: 20.0, border_w: 1.0, border: .Some(ink(0.09)), clip_children: true, shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.6, scale: 0.97 + 0.03 * t, opacity: t, group_opacity: true })
+        v.col("sheet", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, 620.0)), h: .Fixed(h) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets { left: 28.0, right: 16.0 } }) { mut v =>
+                text(mut v, "t", title(s), 20.0, DISPLAY, ink(1.0), .Fill, 28.0)
+                icon_button(mut v, "x", "Close", CLOSE, 34.0, 12.0, false, .CloseSheet)
+            }
+            v.scroll("s", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 28.0, right: 28.0, bottom: 26.0 } }) { mut v => match s.sheet {
+                .Settings => settings(s, mut v)
+                .AddLink | .AddXtream | .EditSource { .. } => form(s, mut v)
+                .Shortcuts => shortcuts(mut v)
+                .About => about(mut v)
+                .None => ()
+            } }
+        }
+        // Presses on the sheet itself must not reach the scrim, which closes it.
+        v.on_input_masked(ui.InputMask.of(.Down)) { move _e => .Take }
+    }
+    v.on_input_masked(ui.InputMask.of(.Down)) { move _e => .Send(.CloseSheet) }
+}
+
+priv fn is_login(s: bleed.app.App, id: u64) -> bool {
+    for x in s.sources { if x.id == id { return x.kind == .Xtream } }
+    false
+}
+
+priv fn title(s: bleed.app.App) -> str {
+    match s.sheet { .Settings => "Settings", .AddLink => "Add a playlist link", .AddXtream => "Add an Xtream login", .EditSource { .. } => "Edit source", .Shortcuts => "Keyboard shortcuts", .About => "About Bleed", .None => "" }
+}
+
+priv fn section(mut v: ui.View<bleed.app.Msg>, key: str, name: str) {
+    v.spacer("${key}-s", .Fixed(1.0), .Fixed(12.0))
+    text(mut v, key, name, 15.0, DISPLAY, ink(1.0), .Fill, 22.0)
+}
+
+priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    text(mut v, "src", "Sources", 15.0, DISPLAY, ink(1.0), .Fill, 22.0)
+    for i in 0..s.sources.len() {
+        let x = s.sources[i]
+        let st = v.style(ui.Style { bg: .Some(ink(0.06)), radius: 12.0 })
+        v.row_at("source", i, ui.Box { style: st, h: .Fixed(60.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 16.0, right: 8.0 } }) { mut v =>
+            v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                text(mut v, "n", x.name, 14.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 20.0)
+                text(mut v, "d", source_line(s, x), 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0)
+            }
+            if x.id != s.source { chip(mut v, "use", "Use", false, .UseSource { id: x.id }) }
+            icon_button(mut v, "e", "Edit ${x.name}", EDIT, 34.0, 13.0, false, .OpenSheet(.EditSource { id: x.id }))
+            icon_button(mut v, "r", "Remove ${x.name}", TRASH, 34.0, 13.0, false, .RemoveSource { id: x.id })
+        }
+    }
+    v.row("add", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, "ax", "Xtream login", ADD, .Quiet, .OpenSheet(.AddXtream))
+        button(mut v, "al", "Playlist link", ADD, .Quiet, .OpenSheet(.AddLink))
+        button(mut v, "af", "Playlist file", ADD, .Quiet, .AddFile)
+    }
+    section(mut v, "play", "Playback")
+    toggle(mut v, "hw", "Hardware decoding", "Uses the graphics card. Turn off if the picture is broken.", s.saved.prefs.hardware, .ToggleHardware)
+    toggle(mut v, "di", "Deinterlace", "Removes comb lines from older TV channels.", s.saved.prefs.deinterlace, .ToggleDeinterlace)
+    toggle(mut v, "rc", "Start with the last channel", "", s.saved.prefs.resume_channel, .ToggleResume)
+    setting(mut v, "buf", "Buffer", "More survives a weak connection. Less changes channel faster.") { mut v =>
+        for b in [(2u32, "Fast"), (4u32, "Normal"), (15u32, "Safe")] { chip(mut v, b.1, b.1, s.saved.prefs.buffer == b.0, .Buffer { secs: b.0 }) }
+    }
+    section(mut v, "ui", "Interface")
+    toggle(mut v, "clk", "24-hour clock", "", s.saved.prefs.clock24, .ToggleClock)
+    toggle(mut v, "mot", "Reduce motion", "", s.saved.prefs.reduce_motion, .ToggleMotion)
+    v.row("ib", ui.Box { gap: 8.0 }) { mut v =>
+        if s.saved.hidden.len() > 0 { button(mut v, "sh", "Show hidden groups", "", .Quiet, .ShowGroups) }
+        button(mut v, "ch", "Clear watch history", "", .Danger, .ClearHistory)
+    }
+    section(mut v, "more", "More")
+    v.row("mb", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, "k", "Keyboard shortcuts", "", .Quiet, .OpenSheet(.Shortcuts))
+        button(mut v, "a", "About Bleed", "", .Quiet, .OpenSheet(.About))
+    }
+}
+
+priv fn source_line(s: bleed.app.App, x: bleed.core.Source) -> str {
+    let kind = match x.kind { .Xtream => "Xtream login", .Link => "Playlist link", .File => "Playlist file" }
+    if x.id != s.source || s.cat.items.len() == 0 { return kind }
+    let ends = match s.account { .Some(a) => if a.expires > 0 { ", ends ${bleed.core.stamp(a.expires + s.zone, "Y-m-d")}" } else { "" }, .None => "" }
+    "${kind}, ${s.cat.count(.Live)} channels, ${s.cat.count(.Movie)} movies, ${s.cat.count(.Series)} series${ends}"
+}
+
+priv fn setting(mut v: ui.View<bleed.app.Msg>, key: str, name: str, line: str, body: |mut ui.View<bleed.app.Msg>| -> ()) {
+    v.row(key, ui.Box { min_h: 44.0, align: .Center, gap: 14.0 }) { mut v =>
+        v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            text(mut v, "n", name, 14.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 20.0)
+            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0) }
+        }
+        v.row("c", ui.Box { w: .Hug, gap: 3.0 }) { mut v => body(mut v) }
+    }
+}
+
+priv fn toggle(mut v: ui.View<bleed.app.Msg>, key: str, name: str, line: str, on: bool, move msg: bleed.app.Msg) {
+    v.row(key, ui.Box { min_h: 44.0, align: .Center, gap: 14.0 }) { mut v =>
+        v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            text(mut v, "n", name, 14.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 20.0)
+            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0) }
+        }
+        let x = v.spring("k", if on { 1.0 } else { 0.0 }, motion.SWIFT)
+        let track = v.style(ui.Style { bg: .Some(ink(0.16 + 0.78 * x)), radius: 13.0 })
+        let knob = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(ink(1.0), ui.Color.srgb(20, 20, 22, 1.0), x)), radius: 10.0 })
+        v.row("sw", ui.Box { style: track, w: .Fixed(44.0), h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 3.0 + 18.0 * x } }) { mut v => v.rect("k", ui.Box { style: knob, w: .Fixed(20.0), h: .Fixed(20.0) }) }
+    }
+    v.on_click(move msg)
+    v.describe_switch(on)
+    v.describe_label(name)
+}
+
+priv fn form(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let kind: bleed.core.SourceKind = match s.sheet {
+        .AddXtream => .Xtream
+        .EditSource { id } => { let k: bleed.core.SourceKind = .Link; for x in s.sources { if x.id == id { k = x.kind } }; k }
+        _ => .Link
+    }
+    if kind == .Xtream {
+        input(mut v, "address", "Server", "http://example.com:8080", s.form.address, .Address)
+        input(mut v, "user", "Username", "", s.form.user, .User)
+        input(mut v, "pass", "Password", "", s.form.pass, .Pass)
+    } else if kind == .Link { input(mut v, "address", "Playlist address", "http://example.com/playlist.m3u", s.form.address, .Address) }
+    input(mut v, "name", "Name (optional)", "My TV", s.form.name, .Name)
+    if s.sheet is .EditSource { .. } {
+        input(mut v, "guide", "TV guide address (optional)", "http://example.com/guide.xml.gz", s.form.guide, .Guide)
+        input(mut v, "agent", "User agent (optional)", "Leave empty unless your provider asks for one", s.form.agent, .Agent)
+    }
+    if s.form.problem.len() > 0 {
+        v.row("prob", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            glyph(mut v, "i", WARN, 13.0, hot(), 18.0)
+            text(mut v, "p", s.form.problem, 13.0, ui.FACE_MEDIUM, ui.Color.srgb(255, 138, 116, 1.0), .Fill, 19.0)
+        }
+        v.describe_live_polite()
+    }
+    v.spacer("fs", .Fixed(1.0), .Fixed(6.0))
+    v.row("go", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, "save", if s.sheet is .EditSource { .. } { "Save source" } else { "Add source" }, "", .Solid, .SaveSource)
+        button(mut v, "no", "Cancel", "", .Quiet, .CloseSheet)
+    }
+}
+
+priv fn input(mut v: ui.View<bleed.app.Msg>, key: str, label: str, hint: str, value: str, field: bleed.app.Field) {
+    v.col(key, ui.Box { gap: 5.0 }) { mut v =>
+        text(mut v, "l", label, 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fill, 18.0)
+        let st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(ink(if value.len() == 0 { FAINT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.08)), radius: 10.0, border_w: 1.0, border: .Some(ink(0.08)), pressed_border: .Some(ink(0.5)), pad: ui.Insets.xy(12.0, 0.0) })
+        v.field("f", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), style: st }) { move t => .Type { field, text: t } }
+        submits(mut v)
+    }
+}
+
+priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
+    let i: u64 = 0
+    for k in [
+        ("Esc", "Leave full screen, or switch between picture and list"), ("Up, Down", "Change channel while watching, or move through a list"), ("Left, Right", "Skip 10 seconds, or change group")
+        ("Enter", "Play what is selected, or show the list while watching"), ("0 to 9", "Go to a channel number"), ("Backspace", "Previous channel"), ("Space", "Pause"), ("F", "Full screen"), ("P", "Mini player")
+        ("M", "Mute"), ("- and =", "Volume"), ("S", "Add to favourites"), ("R", "Record"), ("C", "Next subtitle track"), ("A", "Next audio track"), ("I", "Stream details")
+        ("G", "TV guide"), ("/ or Ctrl K", "Search"), ("Ctrl 1 to 4", "Live, Guide, Movies, Series"), ("Ctrl R", "Refresh channels")
+    ] {
+        v.row_ix(i, ui.Box { h: .Fixed(30.0), align: .Center, gap: 16.0 }) { mut v =>
+            text(mut v, "k", k.0, 13.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fixed(130.0), 18.0)
+            text(mut v, "d", k.1, 13.0, ui.FACE_REGULAR, ink(SOFT), .Fill, 18.0)
+        }
+        i += 1
+    }
+}
+
+priv fn about(mut v: ui.View<bleed.app.Msg>) {
+    para(mut v, "a", "Bleed 1.0.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
+    para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
+    v.row("l", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, "m", "mpv website", LINK, .Quiet, .Link("https://mpv.io"))
+        button(mut v, "f", "FFmpeg website", LINK, .Quiet, .Link("https://ffmpeg.org"))
+        button(mut v, "bl", "Blood website", LINK, .Quiet, .Link("https://blood-lang.org"))
+    }
+}
+
+priv fn para(mut v: ui.View<bleed.app.Msg>, key: str, s: str, h: f32) { text(mut v, key, s, 13.5, ui.FACE_REGULAR, ink(0.8), .Fill, h) }

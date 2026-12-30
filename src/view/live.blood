@@ -1,0 +1,199 @@
+namespace bleed.view
+
+pub fn live(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("live", ui.Box { h: .Fill, gap: bleed.app.EDGE }) { mut v =>
+        let p = v.style(panel())
+        v.row("lists", ui.Box { style: p, w: .Fixed(bleed.app.SIDE_W + bleed.app.LIST_W), h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+            groups(s, mut v)
+            channels(s, mut v)
+        }
+        info(s, mut v)
+    }
+}
+
+/// Favourites, recents and the provider's groups.
+pub fn groups(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let kind = s.screen.kind()
+    let list = s.groups_of(kind)
+    let pick = s.pick()
+    let total = 0u64
+    for g in list { total += s.cat.groups[g.to_u64()].count.to_u64() }
+    let view = s.extent(.Groups).0
+    rows(s, mut v, "groups", .Groups, bleed.app.SIDE_W, view, bleed.app.GROUP_ROW, list.len() + 3) { mut v, i =>
+        match i {
+            0 => group_row(mut v, i, ALL, if kind == .Live { "All channels" } else if kind == .Movie { "All movies" } else { "All series" }, total, pick == .All, .Choose { pick: .All })
+            1 => group_row(mut v, i, STAR, "Favourites", 0, pick == .Favourites, .Choose { pick: .Favourites })
+            2 => group_row(mut v, i, HISTORY, if kind == .Live { "Recently watched" } else { "Continue watching" }, 0, pick == .Recent, .Choose { pick: .Recent })
+            _ => {
+                let g = s.cat.groups[list[i - 3].to_u64()]
+                let name = s.cat.str_of(g.name)
+                group_row(mut v, i, "", name, g.count.to_u64(), pick == .Group { g: list[i - 3] }, .Choose { pick: .Group { g: list[i - 3] } })
+                v.on_right_click(.HideGroup { kind, name })
+            }
+        }
+    }
+}
+
+priv fn group_row(mut v: ui.View<bleed.app.Msg>, ix: u64, icon: str, name: str, count: u64, on: bool, move msg: bleed.app.Msg) {
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if on { 0.14 } else { 0.0 })), hover_bg: .Some(ink(if on { 0.18 } else { 0.08 })), pressed_bg: .Some(ink(0.22)) })
+    v.row_ix(ix, ui.Box { h: .Fixed(bleed.app.GROUP_ROW), pad: ui.Insets { left: 7.0, right: 9.0, top: 1.0, bottom: 1.0 } }) { mut v =>
+        v.row("r", ui.Box { style: st, h: .Fixed(bleed.app.GROUP_ROW - 2.0), align: .Center, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
+            if icon.len() > 0 { glyph(mut v, "i", icon, 13.0, ink(if on { STRONG } else { SOFT }), 18.0); gap(mut v, "g", 9.0) }
+            text(mut v, "n", name, 13.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, ink(if on { 1.0 } else { 0.8 }), .Fill, 19.0)
+            if count > 0 { gap(mut v, "g2", 8.0); text_right(mut v, "c", "${count}", 11.5, ui.FACE_REGULAR, ink(FAINT), .Fixed(44.0), 16.0) }
+        }
+        v.on_click(move msg)
+        v.describe_label(name)
+    }
+}
+
+priv fn channels(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let view = s.extent(.Channels).0
+    let count = s.shown[0].len()
+    if count == 0 { nothing(s, mut v, bleed.app.LIST_W); return }
+    rows(s, mut v, "channels", .Channels, bleed.app.LIST_W, view, bleed.app.ROW, count) { mut v, i =>
+        v.row_ix(i, ui.Box { h: .Fixed(bleed.app.ROW), pad: ui.Insets { left: 3.0, right: 14.0, top: 1.0, bottom: 1.0 } }) { mut v =>
+            channel(s, mut v, s.shown[0][i], s.cursor[0] == i, "", .Play { item: s.shown[0][i] })
+        }
+    }
+}
+
+/// An empty list says why, and what to do about it.
+pub fn nothing(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, w: f32) {
+    let (head, line) = match s.pick() {
+        .Favourites => ("No favourites yet", "Press S while watching, or the star next to a title.")
+        .Recent => if s.screen.kind() == .Live { ("Nothing watched yet", "Channels you watch are listed here.") } else { ("Nothing to continue", "Titles you stop part way through are listed here.") }
+        _ => ("This list is empty", "Choose another group.")
+    }
+    v.col("nothing", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+        let a = v.style(ui.Style { font: ui.Font.aligned(17.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+        let b = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(ink(SOFT)) })
+        v.text_box("h", head, .Fixed(w - 40.0), .Fixed(25.0), a)
+        v.text_box("l", line, .Fixed(w - 40.0), .Fixed(38.0), b)
+    }
+}
+
+/// A channel or title as one row. `line` replaces what is on now.
+pub fn channel(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, here: bool, line: str, move msg: bleed.app.Msg) {
+    let it = s.cat.items[item.to_u64()]
+    let name = s.cat.str_of(it.name)
+    let playing = match s.now { .Some(n) => n.item == item, .None => false }
+    let st = v.style(ui.Style { radius: 11.0, bg: .Some(ink(if here { 0.95 } else { 0.0 })), hover_bg: .Some(ink(if here { 1.0 } else { 0.08 })), pressed_bg: .Some(ink(if here { 0.82 } else { 0.18 })) })
+    let main = if here { soot(0.95) } else { ink(STRONG) }
+    let soft = if here { soot(0.62) } else { ink(SOFT) }
+    v.row("r", ui.Box { style: st, h: .Fixed(bleed.app.ROW - 2.0), align: .Center, pad: ui.Insets { left: 9.0, right: 12.0 } }) { mut v =>
+        let plate = v.style(ui.Style { bg: .Some(if here { ui.Color.srgb(24, 24, 27, 1.0) } else { ink(0.0) }), radius: 8.0 })
+        v.stack("logo", ui.Box { style: plate, w: .Fixed(46.0), h: .Fixed(38.0) }) { mut v =>
+            v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => picture(mut v, "p", s.picture(it.logo, if it.kind == .Live { bleed.app.LOGO_PX } else { bleed.app.POSTER_PX }), name, 40.0, 32.0, 6.0, false) }
+        }
+        gap(mut v, "g", 11.0)
+        v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            text(mut v, "n", name, 14.0, ui.FACE_SEMIBOLD, main, .Fill, 20.0)
+            let on = s.epg.on_air(s.lane(item), s.clock)
+            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, soft, .Fill, 17.0) }
+            else if on is .Some(p) {
+                v.row("on", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+                    text(mut v, "l", s.epg.str_of(p.title), 12.5, ui.FACE_REGULAR, soft, .Fill, 17.0)
+                    bar(mut v, "b", 44.0, 3.0, share(p, s.clock), if here { soot(0.75) } else { ink(0.75) }, if here { soot(0.16) } else { ink(0.16) })
+                }
+            }
+        }
+        if s.saved.is_favourite(it.id) { gap(mut v, "g2", 8.0); glyph(mut v, "fav", STARRED, 11.0, soft, 14.0) }
+        // The channel that is on carries the red dot in place of its number.
+        if playing { let d = v.style(ui.Style { bg: .Some(hot()), radius: 4.0 }); v.row("on-now", ui.Box { w: .Fixed(42.0), justify: .End }) { mut v => v.rect("dot", ui.Box { style: d, w: .Fixed(8.0), h: .Fixed(8.0) }) } }
+        else if it.number > 0 { gap(mut v, "g3", 8.0); text_right(mut v, "num", "${it.number}", 12.0, ui.FACE_REGULAR, if here { soot(0.5) } else { ink(FAINT) }, .Fixed(34.0), 17.0) }
+    }
+    v.on_click(move msg)
+    v.on_right_click(.Star { item })
+    v.describe_label(name)
+}
+
+/// What the chosen channel is showing, set over the lower right of the picture.
+priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let count = s.shown[0].len()
+    if count == 0 || s.w < 940.0 { return }
+    let item = s.shown[0][s.cursor[0]]
+    let it = s.cat.items[item.to_u64()]
+    let lane = s.lane(item)
+    let on = s.epg.on_air(lane, s.clock)
+    let w = s.w - bleed.app.EDGE * 3.0 - bleed.app.SIDE_W - bleed.app.LIST_W
+    v.col("info", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+        let p = v.style(ui.Style { pad: ui.Insets.all(22.0), ..panel() })
+        v.col("card", ui.Box { style: p, w: .Fixed(std.num.min(w, 640.0)), gap: 4.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                picture(mut v, "logo", s.picture(it.logo, bleed.app.LOGO_PX), s.item_name(item), 52.0, 34.0, 6.0, false)
+                text(mut v, "ch", s.item_name(item), 14.0, ui.FACE_SEMIBOLD, ink(SOFT), .Fill, 20.0)
+                icon_button(mut v, "star", if s.saved.is_favourite(it.id) { "Remove from favourites" } else { "Add to favourites" }, if s.saved.is_favourite(it.id) { STARRED } else { STAR }, 34.0, 15.0, false, .Star { item })
+            }
+            if s.now is .Some(n) { if n.item == item { state(s, n, mut v) } }
+            v.spacer("s0", .Fixed(1.0), .Fixed(6.0))
+            if on is .Some(pr) {
+                text(mut v, "title", s.epg.str_of(pr.title), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
+                v.row("when", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                    text(mut v, "a", "${clock(s, pr.start)} to ${clock(s, pr.end)}", 13.0, ui.FACE_MEDIUM, ink(SOFT), .Hug, 18.0)
+                    bar(mut v, "b", 150.0, 4.0, share(pr, s.clock), ink(0.9), ink(0.18))
+                    text(mut v, "left", "${(pr.end - s.clock + 59) / 60} min left", 13.0, ui.FACE_REGULAR, ink(SOFT), .Hug, 18.0)
+                }
+                if pr.desc.len > 0 { v.spacer("s1", .Fixed(1.0), .Fixed(6.0)); prose(mut v, "desc", s.epg.str_of(pr.desc), 13.5, ink(0.76), std.num.min(w, 640.0) - 44.0, 19.0, 4.0) }
+                if s.epg.next_up(lane, s.clock) is .Some(nx) {
+                    v.spacer("s2", .Fixed(1.0), .Fixed(8.0))
+                    v.row("next", ui.Box { gap: 10.0 }) { mut v =>
+                        text(mut v, "t", clock(s, nx.start), 13.0, ui.FACE_MEDIUM, ink(SOFT), .Fixed(if s.saved.prefs.clock24 { 42.0 } else { 66.0 }), 18.0)
+                        text(mut v, "n", s.epg.str_of(nx.title), 13.0, ui.FACE_REGULAR, ink(STRONG), .Fill, 18.0)
+                    }
+                }
+            } else {
+                text(mut v, "title", s.item_name(item), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
+                text(mut v, "none", if s.guide_loading { "Loading the TV guide" } else if lane == bleed.core.NO_LANE { "No guide for this channel" } else { "Nothing listed right now" }, 13.0, ui.FACE_REGULAR, ink(SOFT), .Fill, 18.0)
+            }
+        }
+    }
+}
+
+/// Says so when the chosen channel was started but shows no picture yet.
+priv fn state(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>) {
+    match n.phase {
+        .Showing => if s.snap.buffering { busy(mut v, "Buffering") }
+        .Opening => busy(mut v, "Connecting")
+        .Retrying { tries, .. } => busy(mut v, if tries > 1 { "No picture yet, trying again" } else { "Connecting" })
+        .Stuck { code } => v.row("stuck", ui.Box { align: .Center, gap: 14.0, pad: ui.Insets { top: 8.0 } }) { mut v =>
+            glyph(mut v, "i", WARN, 15.0, hot(), 20.0)
+            text(mut v, "w", why(code), 13.0, ui.FACE_REGULAR, ink(0.8), .Fill, 38.0)
+            button(mut v, "r", "Try again", "", .Quiet, .Retry)
+        }
+    }
+}
+
+priv fn busy(mut v: ui.View<bleed.app.Msg>, line: str) {
+    v.row("busy", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
+        spinner(mut v, 16.0)
+        text(mut v, "l", line, 13.0, ui.FACE_MEDIUM, ink(0.8), .Fill, 18.0)
+    }
+}
+
+pub fn found(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let p = v.style(panel())
+    let w = std.num.min(s.w - bleed.app.EDGE * 2.0, 760.0)
+    v.col("found", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.col("p", ui.Box { style: p, w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+            if s.results.len() == 0 {
+                v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    let a = v.style(ui.Style { font: ui.Font.aligned(17.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+                    v.text_box("h", "Nothing matches \"${s.query}\"", .Fixed(w - 60.0), .Fixed(25.0), a)
+                }
+                return
+            }
+            rows(s, mut v, "results", .Results, w, s.extent(.Results).0, bleed.app.ROW, s.results.len()) { mut v, i =>
+                let h = s.results[i]
+                let it = s.cat.items[h.item.to_u64()]
+                let group = s.cat.str_of(s.cat.groups[it.group.to_u64()].name)
+                let line = match h.via {
+                    .Name => match it.kind { .Live => "", .Movie => "Movie in ${group}", .Series => "Series in ${group}" }
+                    .OnNow => match s.epg.on_air(s.lane(h.item), s.clock) { .Some(p) => "On now: ${s.epg.str_of(p.title)}", .None => "" }
+                    .OnNext => match s.epg.next_up(s.lane(h.item), s.clock) { .Some(p) => "${clock(s, p.start)}: ${s.epg.str_of(p.title)}", .None => "" }
+                }
+                v.row_ix(i, ui.Box { h: .Fixed(bleed.app.ROW), pad: ui.Insets { left: 8.0, right: 14.0, top: 1.0, bottom: 1.0 } }) { mut v => channel(s, mut v, h.item, s.result_at == i, line, .Play { item: h.item }) }
+            }
+        }
+    }
+}

@@ -1,0 +1,444 @@
+namespace bleed.app
+
+/// Whether `m` comes from a row drawn just before its list was replaced.
+priv fn outdated(s: App, m: Msg) -> bool {
+    let items = s.cat.items.len()
+    let progs = s.epg.progs.len()
+    match m {
+        .Play { item } | .Star { item } | .Open { item } => item.to_u64() >= items
+        .PlaySlot { item, prog } | .Prog { item, prog } | .Remind { item, prog } => item.to_u64() >= items || prog >= progs
+        .Choose { pick: .Group { g } } => g.to_u64() >= s.cat.groups.len()
+        _ => false
+    }
+}
+
+pub fn update(mut s: App, move m: Msg) {
+    if outdated(s, m) { return }
+    match move m {
+        .Tick => s.tick()
+        .Nothing | .Focus(_) => ()
+        .Go(screen) => {
+            s.screen = screen
+            s.watching = false
+            s.query = ""
+            s.page = .None
+            s.menu = .None
+            s.prog = .None
+            if screen == .Guide && s.guide_from == 0 { s.guide_from = half_hour(s.clock) }
+        }
+        .Choose { pick } => {
+            let kind = s.screen.kind()
+            s.picks[kind.index()] = pick
+            s.page = .None
+            s.relist(kind)
+            s.cursor[kind.index()] = 0
+            s.scroll[s.pane().at()] = 0.0
+        }
+        .HideGroup { kind, name } => {
+            s.saved.hidden.push(bleed.core.group_key(kind, name))
+            s.picks[kind.index()] = .All
+            s.relist(kind)
+            s.offer_undo("${name} is hidden.", .Group)
+            s.acts.push(.SaveState)
+        }
+        .Undo => {
+            match move std.mem.replace(mut s.undo, .None) {
+                .None => ()
+                .Group => if s.saved.hidden.len() > 0 { s.saved.hidden.truncate(s.saved.hidden.len() - 1) }
+                .Source { at, source } => {
+                    let id = source.id
+                    let all = std.mem.take(mut s.sources)
+                    for i in 0..all.len() + 1 { if i == at { s.sources.push(source.clone()) }; if i < all.len() { s.sources.push(all[i].clone()) } }
+                    s.acts.push(.SaveSources)
+                    if s.source == 0 { s.open_source(id, false) }
+                }
+                .History { recents, marks } => { s.saved.recents = recents; s.saved.marks = marks }
+            }
+            for k in KINDS { s.relist(k) }
+            s.toast = .None
+            s.acts.push(.SaveState)
+        }
+        .ShowGroups => { s.saved.hidden = []; for k in 0..3u64 { s.relist(KINDS[k]) }; s.acts.push(.SaveState); s.say("All groups are showing.") }
+        .Point { kind, at } => s.cursor[kind.index()] = at
+        .Play { item } => {
+            let kind = s.cat.items[item.to_u64()].kind
+            if s.toast is .Some(t) { if t.label == "Watch" { s.toast = .None } }
+            if kind == .Series { s.open_item(item); return }
+            let same = match s.now { .Some(n) => n.item == item && n.slot is .None, .None => false }
+            // A second press on the channel that is already on goes to the picture.
+            if same { s.watch() } else { s.start(item); if kind == .Movie { s.watch() } }
+        }
+        .PlayPart { at } => { s.start_part(at); s.watch() }
+        .NextPart => if s.now is .Some(n) { if n.next_part() is .Some(at) { let (show, parts) = (n.item, n.parts.clone()); s.play_part(show, move parts, at); s.watch() } }
+        .PlaySlot { item, prog } => { s.start_slot(item, prog); if s.now is .Some(n) { if n.slot is .Some(_) { s.watch() } } }
+        .Watch => s.watch()
+        .Browse => { s.watching = false; s.menu = .None }
+        .Back => s.back()
+        .Zap { by } => s.zap(by)
+        .Previous => if s.before is .Some(i) { s.start(i) } else { s.say("No earlier channel yet.") }
+        .Digit { d } => {
+            if s.digits.len() < 5 { s.digits = "${s.digits}${d}" }
+            s.digits_at = s.ms
+        }
+        .Star { item } => {
+            let it = s.cat.items[item.to_u64()]
+            let on = s.saved.flip_favourite(it.id)
+            s.say(if on { "Added to favourites." } else { "Removed from favourites." })
+            if s.picks[it.kind.index()] == .Favourites { s.relist(it.kind) }
+            s.acts.push(.SaveState)
+        }
+        .Open { item } => s.open_item(item)
+        .ClosePage => { s.page = .None; s.detail = .None }
+        .Season { n } => { s.season = n; s.scroll[Pane.Parts.at()] = s.clamp_scroll(.Parts, s.scroll[Pane.Parts.at()]) }
+        .Prog { item, prog } => { s.prog = .Some((item, prog)); s.point_at(item) }
+        .CloseProg => s.prog = .None
+        .Remind { item, prog } => {
+            let id = s.cat.items[item.to_u64()].id
+            let p = s.epg.progs[prog]
+            let had = s.reminded(id, p.start)
+            if had { s.saved.reminders.retain { r => !(r.item == id && r.start == p.start) }; s.say("Reminder removed.") }
+            else {
+                s.saved.reminders.push(bleed.core.Reminder { item: id, start: p.start, title: s.epg.str_of(p.title), channel: s.item_name(item) })
+                s.say("Bleed will remind you a minute before it starts, if it is open.")
+            }
+            s.acts.push(.SaveState)
+        }
+        .GuideBy { hours } => s.guide_from = guide_limit(s.guide_from + hours * 3600, s.clock)
+        .GuideNow => s.guide_from = half_hour(s.clock)
+        .Wheel { pane, by } => { if pane == .Days { s.guide_from = guide_limit(s.guide_from + (by * 24.0).to_i64(), s.clock) } else { s.scroll[pane.at()] = s.clamp_scroll(pane, s.scroll[pane.at()] + by * 2.2) } }
+        .ScrollTo { pane, y } => s.scroll[pane.at()] = s.clamp_scroll(pane, y)
+        .Step { dx, dy } => s.step(dx, dy)
+        .Enter => s.enter()
+        .Query(q) => { s.query = q; s.search_now() }
+        .Search => { s.watching = false; s.sheet = .None; s.menu = .None }
+        .ClearSearch => s.query = ""
+        .Pause => if s.now is .Some(_) { s.snap.paused = !s.snap.paused; s.set("pause", if s.snap.paused { "yes" } else { "no" }); s.stirred = s.ms }
+        .Seek { by } => if s.now is .Some(_) { s.acts.push(.Run(["seek", "${by}", "relative+keyframes"])); s.stirred = s.ms }
+        .SeekAt { at, done } => {
+            s.seeking = if done { .None } else { .Some(at) }
+            if done && s.snap.dur > 0.0 { s.snap.pos = s.snap.dur * at.to_f64(); s.acts.push(.Run(["seek", "${s.snap.pos}", "absolute+keyframes"])) }
+            s.stirred = s.ms
+        }
+        .BackToLive => if s.now is .Some(n) { let i = n.item; s.start(i) }
+        .Volume { to } => s.volume(to)
+        .VolumeBy { by } => s.volume(s.saved.prefs.volume + by)
+        .Mute => { s.saved.prefs.muted = !s.saved.prefs.muted; s.set("mute", if s.saved.prefs.muted { "yes" } else { "no" }); s.stirred = s.ms; s.acts.push(.SaveState) }
+        .SetSpeed { to } => { s.speed = to; s.set("speed", "${to}"); s.menu = .None }
+        .Audio { id } => { s.set("aid", "${id}"); s.choose_track("audio", id); s.menu = .None }
+        .Subtitle { id } => { s.set("sid", if id == 0 { "no" } else { "${id}" }); s.choose_track("sub", id); s.menu = .None }
+        .CycleSubtitle => s.cycle("sub")
+        .CycleAudio => s.cycle("audio")
+        .Picture(fit) => { s.saved.prefs.fit = fit; s.apply_fit(); s.menu = .None; s.acts.push(.SaveState) }
+        .Record => s.record()
+        .Mini => { if s.now is .None { return }; s.mini = !s.mini; s.watching = true; s.menu = .None; s.acts.push(.Mini(s.mini)) }
+        .Stats => s.show_stats = !s.show_stats
+        .Sleep { minutes } => {
+            s.sleep_at = if minutes == 0 { 0 } else { s.clock + minutes * 60 }
+            s.menu = .None
+            s.say(if minutes == 0 { "Sleep timer is off." } else { "Bleed will stop in ${minutes} minutes." })
+        }
+        .Stop => { s.leave_mark(); s.now = .None; s.watching = false; if s.mini { s.mini = false; s.acts.push(.Mini(false)) }; s.acts.push(.Stop) }
+        .Retry => if s.now is .Some(n) { let u = n.url.clone(); s.send(u, 0.0); s.set_phase(.Opening) } else if s.source != 0 { s.open_source(s.source, true) }
+        .OpenMenu(menu) => { s.menu = if s.menu == menu { .None } else { menu }; s.stirred = s.ms }
+        .OpenSheet(sheet) => s.open_sheet(sheet)
+        .CloseSheet => { s.sheet = if s.sheet == .Settings || s.sources.len() == 0 { .None } else { .Settings }; s.form = Form {} }
+        .Type { field, text } => {
+            s.form.problem = ""
+            match field {
+                .Name => s.form.name = text
+                .Address => s.form.address = text
+                .User => s.form.user = text
+                .Pass => s.form.pass = text
+                .Guide => s.form.guide = text
+                .Agent => s.form.agent = text
+            }
+        }
+        .AddFile => s.acts.push(.ChooseFile)
+        .FileChosen(path) => {
+            let d = std.bytes.of_str(path)
+            let cut = d.len()
+            while cut > 0 && d[cut - 1] != '/' && d[cut - 1] != '\\' { cut -= 1 }
+            s.add_source(bleed.core.Source { id: 0, name: std.text.from_utf8_lossy(d.view_range(cut, d.len())), kind: .File, address: path })
+        }
+        .SaveSource => s.save_form()
+        .RemoveSource { id } => {
+            for i in 0..s.sources.len() { if s.sources[i].id == id { let gone = s.sources[i].clone(); s.offer_undo("${gone.name} was removed.", .Source { at: i, source: gone }); break } }
+            s.sources.retain { x => x.id != id }
+            s.acts.push(.SaveSources)
+            s.acts.push(.Work(.Sweep { sources: [x.id for x in s.sources] }))
+            s.sheet = if s.sources.len() == 0 { .None } else { .Settings }
+            if s.source == id {
+                s.empty_list()
+                s.source = 0
+                if s.sources.len() > 0 { let next = s.sources[0].id; s.open_source(next, false) }
+            }
+        }
+        .UseSource { id } => { s.menu = .None; s.screen = .Live; s.open_source(id, false) }
+        .Refresh => { s.menu = .None; if s.source != 0 { s.open_source(s.source, true) } }
+        .ToggleHardware => { s.saved.prefs.hardware = !s.saved.prefs.hardware; s.set("hwdec", if s.saved.prefs.hardware { "auto-safe" } else { "no" }); s.acts.push(.SaveState) }
+        .ToggleDeinterlace => { s.saved.prefs.deinterlace = !s.saved.prefs.deinterlace; s.set("deinterlace", if s.saved.prefs.deinterlace { "yes" } else { "no" }); s.acts.push(.SaveState) }
+        .ToggleClock => { s.saved.prefs.clock24 = !s.saved.prefs.clock24; s.acts.push(.SaveState) }
+        .ToggleResume => { s.saved.prefs.resume_channel = !s.saved.prefs.resume_channel; s.acts.push(.SaveState) }
+        .ToggleMotion => { s.saved.prefs.reduce_motion = !s.saved.prefs.reduce_motion; s.acts.push(.SaveState) }
+        .Buffer { secs } => { s.saved.prefs.buffer = secs; s.apply_buffer(); s.acts.push(.SaveState) }
+        .ClearHistory => { let old: Undo = .History { recents: std.mem.take(mut s.saved.recents), marks: std.mem.take(mut s.saved.marks) }; for k in 0..3u64 { s.relist(KINDS[k]) }; s.acts.push(.SaveState); s.offer_undo("Watch history cleared.", move old) }
+        .Forget { key } => { s.saved.marks.retain { x => x.id != key }; s.relist(s.screen.kind()); s.acts.push(.SaveState) }
+        .Link(url) => s.acts.push(.OpenLink(url))
+        .Fullscreen => ()
+        .Resized { w, h } => {
+            s.w = w
+            s.h = h
+            for p in [Pane.Groups, .Channels, .GuideRows, .Posters, .Parts, .Results] { s.scroll[p.at()] = s.clamp_scroll(p, s.scroll[p.at()]) }
+        }
+        .Stir => s.stirred = s.ms
+        .Quit => { s.leave_mark(); s.acts.push(.Quit) }
+    }
+}
+
+pub fn App.offer_undo(mut s: App, text: str, move back: Undo) {
+    s.undo = move back
+    s.toast = .Some(Toast { text: text.clone(), until: s.ms + 7000, label: "Undo", undo: .Some(.Undo) })
+}
+
+pub fn half_hour(t: i64) -> i64 { t - t % 1800 }
+
+/// The guide keeps a day of the past and a week ahead.
+priv fn guide_limit(t: i64, clock: i64) -> i64 {
+    let lo = half_hour(clock - 86400)
+    let hi = half_hour(clock + 7 * 86400)
+    half_hour(if t < lo { lo } else if t > hi { hi } else { t })
+}
+
+pub fn App.set(mut s: App, name: str, value: str) { s.acts.push(.Set { name: name.clone(), value: value.clone() }) }
+
+pub fn App.watch(mut s: App) { if s.now is .Some(_) { s.watching = true; s.stirred = s.ms; s.query = ""; s.menu = .None } }
+
+pub fn App.reminded(s: App, id: u64, start: i64) -> bool {
+    for r in s.saved.reminders { if r.item == id && r.start == start { return true } }
+    false
+}
+
+pub fn App.open_item(mut s: App, item: u32) {
+    let kind = s.cat.items[item.to_u64()].kind
+    if kind == .Live { s.start(item); return }
+    s.screen = if kind == .Movie { .Movies } else { .Series }
+    s.query = ""
+    s.watching = false
+    s.open_page(item)
+}
+
+/// Escape steps out one level at a time: menu, sheet, search, page, then between picture and browser.
+pub fn App.back(mut s: App) {
+    if s.menu != .None { s.menu = .None }
+    else if s.sheet != .None { update(mut s, .CloseSheet) }
+    else if s.mini { update(mut s, .Mini); s.watching = true }
+    else if s.watching { s.leave_mark(); s.watching = false }
+    else if s.query.len() > 0 { s.query = "" }
+    else if s.prog is .Some(_) { s.prog = .None }
+    else if s.page is .Some(_) { s.page = .None; s.detail = .None }
+    else { s.watch() }
+}
+
+pub fn App.step(mut s: App, dx: i64, dy: i64) {
+    if s.watching {
+        if dy != 0 { if s.now is .Some(n) { if n.kind == .Live { s.zap(dy) } else { s.volume(s.saved.prefs.volume - dy.to_f64() * 5.0) } } }
+        else if s.now is .Some(n) { if n.kind != .Live || n.slot is .Some(_) || s.snap.seekable { update(mut s, .Seek { by: dx.to_f64() * 10.0 }) } }
+        return
+    }
+    if s.query.len() > 0 {
+        s.result_at = shift(s.result_at, dy, s.results.len())
+        s.reveal(.Results, s.result_at)
+        return
+    }
+    if s.page is .Some(_) { s.scroll[Pane.Parts.at()] = s.clamp_scroll(.Parts, s.scroll[Pane.Parts.at()] + dy.to_f32() * PART_ROW); return }
+    let k = s.screen.kind().index()
+    let count = s.shown[k].len()
+    match s.screen {
+        .Live => { if dy != 0 { s.cursor[k] = shift(s.cursor[k], dy, count); s.reveal(.Channels, s.cursor[k]) } else { s.step_group(dx) } }
+        .Guide => if dy != 0 { s.cursor[k] = shift(s.cursor[k], dy, count); s.reveal(.GuideRows, s.cursor[k]) } else { s.guide_from = guide_limit(s.guide_from + dx * 1800, s.clock) }
+        .Movies | .Series => {
+            let cols = s.poster_grid().cols.to_i64()
+            s.cursor[k] = shift(s.cursor[k], dx + dy * cols, count)
+            s.reveal(.Posters, s.cursor[k])
+        }
+    }
+}
+
+priv fn shift(at: u64, by: i64, count: u64) -> u64 {
+    if count == 0 { return 0 }
+    let n = at.to_i64() + by
+    if n < 0 { 0 } else if n >= count.to_i64() { count - 1 } else { n.to_u64() }
+}
+
+/// Moves to the group above or below the chosen one.
+pub fn App.step_group(mut s: App, by: i64) {
+    let kind = s.screen.kind()
+    let groups = s.groups_of(kind)
+    let at: u64 = match s.pick() {
+        .All => 0
+        .Favourites => 1
+        .Recent => 2
+        .Group { g } => { let f: u64 = 0; for i in 0..groups.len() { if groups[i] == g { f = i + 3 } }; f }
+    }
+    let to = shift(at, by, groups.len() + 3)
+    update(mut s, .Choose { pick: match to { 0 => .All, 1 => .Favourites, 2 => .Recent, _ => .Group { g: groups[to - 3] } } })
+    s.reveal(.Groups, to)
+}
+
+pub fn App.enter(mut s: App) {
+    if s.sheet != .None { if s.sheet == .AddLink || s.sheet == .AddXtream || s.sheet is .EditSource { .. } { s.save_form() }; return }
+    if s.digits.len() > 0 { s.tune(); return }
+    if s.watching { if s.mini { update(mut s, .Mini) } else { s.watching = false }; return }
+    if s.query.len() > 0 {
+        if s.result_at < s.results.len() { let i = s.results[s.result_at].item; update(mut s, .Play { item: i }) }
+        return
+    }
+    if s.page is .Some(p) {
+        if s.cat.items[p.to_u64()].kind == .Movie { update(mut s, .Play { item: p }) }
+        else if s.resume_part() is .Some(i) { update(mut s, .PlayPart { at: i }) }
+        else { let list = s.season_parts(); if list.len() > 0 { let i = list[0]; update(mut s, .PlayPart { at: i }) } }
+        return
+    }
+    let k = s.screen.kind().index()
+    if s.cursor[k] >= s.shown[k].len() { return }
+    let i = s.shown[k][s.cursor[k]]
+    if k == 0 { update(mut s, .Play { item: i }) } else { s.open_item(i) }
+}
+
+pub fn App.volume(mut s: App, to: f64) {
+    let v = if to < 0.0 { 0.0 } else if to > 150.0 { 150.0 } else { to }
+    s.saved.prefs.volume = v
+    s.set("volume", "${v}")
+    if s.saved.prefs.muted && v > 0.0 { s.saved.prefs.muted = false; s.set("mute", "no") }
+    s.stirred = s.ms
+    s.acts.push(.SaveState)
+}
+
+pub fn App.choose_track(mut s: App, kind: str, id: i64) {
+    for i in 0..s.tracks.len() { if s.tracks[i].kind == kind { s.tracks[i].selected = s.tracks[i].id == id } }
+}
+
+pub fn App.cycle(mut s: App, kind: str) {
+    let ids: Vec<i64> = if kind == "sub" { [0] } else { [] }
+    let at: u64 = 0
+    for t in s.tracks { if t.kind == kind { if t.selected { at = ids.len() }; ids.push(t.id) } }
+    if ids.len() < 2 { s.say(if kind == "sub" { "This stream has no subtitles." } else { "This stream has one audio track." }); return }
+    let id = ids[(at + 1) % ids.len()]
+    s.set(if kind == "sub" { "sid" } else { "aid" }, if id == 0 { "no" } else { "${id}" })
+    s.choose_track(kind, id)
+    let name = "Off"
+    for t in s.tracks { if t.kind == kind && t.id == id { name = track_name(t) } }
+    s.say(if kind == "sub" { "Subtitles: ${name}" } else { "Audio: ${name}" })
+}
+
+pub fn track_name(t: bleed.win.Track) -> str {
+    let lang = match t.lang { .Some(l) => language(l), .None => "" }
+    let title = match t.title { .Some(x) => x.clone(), .None => "" }
+    if lang.len() > 0 && title.len() > 0 && lang != title { "${lang}, ${title}" }
+    else if lang.len() > 0 { lang } else if title.len() > 0 { title } else { "Track ${t.id}" }
+}
+
+priv fn language(code: str) -> str {
+    for kv in [
+        ("en", "eng", "English"), ("fr", "fre", "French"), ("fr", "fra", "French"), ("de", "ger", "German"), ("de", "deu", "German"), ("es", "spa", "Spanish")
+        ("it", "ita", "Italian"), ("pt", "por", "Portuguese"), ("nl", "dut", "Dutch"), ("nl", "nld", "Dutch"), ("ar", "ara", "Arabic"), ("tr", "tur", "Turkish")
+        ("pl", "pol", "Polish"), ("ru", "rus", "Russian"), ("uk", "ukr", "Ukrainian"), ("hi", "hin", "Hindi"), ("ur", "urd", "Urdu"), ("ja", "jpn", "Japanese")
+        ("ko", "kor", "Korean"), ("zh", "chi", "Chinese"), ("zh", "zho", "Chinese"), ("sv", "swe", "Swedish"), ("no", "nor", "Norwegian"), ("da", "dan", "Danish")
+        ("fi", "fin", "Finnish"), ("el", "gre", "Greek"), ("el", "ell", "Greek"), ("he", "heb", "Hebrew"), ("ro", "rum", "Romanian"), ("ro", "ron", "Romanian")
+        ("hu", "hun", "Hungarian"), ("cs", "cze", "Czech"), ("cs", "ces", "Czech"), ("bn", "ben", "Bengali"), ("ta", "tam", "Tamil"), ("te", "tel", "Telugu")
+    ] { if code == kv.0 || code == kv.1 { return kv.2.clone() } }
+    if code == "und" { "" } else { code.clone() }
+}
+
+pub fn App.apply_fit(mut s: App) {
+    s.set("keepaspect", if s.saved.prefs.fit == .Stretch { "no" } else { "yes" })
+}
+
+pub fn App.apply_buffer(mut s: App) {
+    let secs = s.saved.prefs.buffer
+    s.set("cache-secs", "${if secs < 10 { 20 } else { secs * 2 }}")
+    s.set("cache-pause-wait", "${if secs < 5 { 1 } else { secs / 4 }}")
+    s.set("cache-pause-initial", if secs > 5 { "yes" } else { "no" })
+}
+
+/// Says where a recording went. The player closes the file itself when it changes stream.
+pub fn App.end_recording(mut s: App) {
+    if s.recording.len() == 0 { return }
+    s.say("Saved ${s.recording} in Videos\\Bleed.")
+    s.recording = ""
+}
+
+pub fn App.record(mut s: App) {
+    let .Some(n) = s.now else { return }
+    s.stirred = s.ms
+    if s.recording.len() > 0 {
+        s.set("stream-record", "")
+        s.end_recording()
+        return
+    }
+    if !(n.phase == .Showing) { s.say("Recording can start once there is a picture."); return }
+    let safe: Vec<u8> = []
+    for b in std.bytes.of_str(n.title) { safe.push(if b < 32 || b == '\\' || b == '/' || b == ':' || b == '*' || b == '?' || b == '"' || b == '<' || b == '>' || b == '|' || b == '%' { ' ' } else { b }) }
+    s.recording = "${std.text.from_utf8_lossy(safe).trim()} ${bleed.core.stamp(s.clock + s.zone, "Y-m-d H-M-S")}.mkv"
+    s.record_since = s.clock
+    // The main loop puts this in the recordings folder.
+    s.set("stream-record", s.recording)
+}
+
+pub fn App.open_sheet(mut s: App, sheet: Sheet) {
+    s.sheet = sheet
+    s.menu = .None
+    s.form = Form {}
+    s.watching = false
+    if sheet is .EditSource { id } {
+        for x in s.sources { if x.id == id { s.form = Form { name: x.name.clone(), address: x.address.clone(), user: x.user.clone(), pass: x.pass.clone(), guide: x.guide.clone(), agent: x.agent.clone() } } }
+    }
+}
+
+pub fn App.save_form(mut s: App) {
+    let f = s.form
+    let xtream = s.sheet == .AddXtream
+    let edit: Option<u64> = match s.sheet { .EditSource { id } => .Some(id), _ => .None }
+    let old: Option<bleed.core.Source> = .None
+    if edit is .Some(id) { for x in s.sources { if x.id == id { old = .Some(x.clone()) } } }
+    let kind: bleed.core.SourceKind = match old { .Some(o) => o.kind, .None => if xtream { .Xtream } else { .Link } }
+    let made = bleed.core.Source { id: edit ?? 0, name: f.name.trim().clone(), kind, address: f.address.trim().clone(), guide: f.guide.trim().clone(), agent: f.agent.trim().clone() }
+    match kind {
+        .Xtream => {
+            let .Some(l) = bleed.core.read_login(f.address, f.user, f.pass) else {
+                s.form.problem = if f.address.trim().len() == 0 { "Enter the server address." } else { "Enter the username and password from your provider." }
+                return
+            }
+            made.address = l.base.clone()
+            made.user = l.user.clone()
+            made.pass = l.pass.clone()
+        }
+        .Link => {
+            if made.address.len() == 0 { s.form.problem = "Paste the playlist link from your provider."; return }
+            if !made.address.contains("://") { made.address = "http://${made.address}" }
+            if bleed.win.split_url(made.address) is .None { s.form.problem = "That is not a web address. It should start with http:// or https://."; return }
+        }
+        .File => ()
+    }
+    if made.guide.len() > 0 && bleed.win.split_url(made.guide) is .None { s.form.problem = "The guide address should start with http:// or https://."; return }
+    if made.name.len() == 0 { made.name = default_name(made.address) }
+    s.add_source(move made)
+}
+
+priv fn default_name(address: str) -> str {
+    match bleed.win.split_url(address) { .Some(a) => a.host.clone(), .None => "My TV" }
+}
+
+pub fn App.add_source(mut s: App, move made: bleed.core.Source) {
+    let id = made.id
+    if id == 0 {
+        made.id = bleed.core.stable_id(std.bytes.of_str(made.address), std.bytes.of_str("${made.user}${s.clock}"))
+        id = made.id
+        s.sources.push(move made)
+    } else { for i in 0..s.sources.len() { if s.sources[i].id == id { s.sources[i] = made.clone() } } }
+    s.sheet = .None
+    s.form = Form {}
+    s.acts.push(.SaveSources)
+    s.screen = .Live
+    s.open_source(id, true)
+}

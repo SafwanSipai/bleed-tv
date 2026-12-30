@@ -1,0 +1,262 @@
+/// Reads XMLTV guides. Real feeds are often slightly malformed, so this scans for the few tags it
+/// needs and skips the rest instead of refusing the file.
+namespace bleed.core
+
+@derive(Copy) pub struct Prog { start: i64, end: i64, title: Span, desc: Span = Span {} }
+
+@derive(Copy) pub struct Lane { first: u32 = 0, count: u32 = 0 }
+
+pub const NO_LANE: u32 = 4294967295
+
+pub struct Epg {
+    text: Vec<u8> = []
+    /// Grouped by lane, then ordered by start.
+    progs: Vec<Prog> = []
+    lanes: Vec<Lane> = []
+    by_id: Map<Vec<u8>, u32> = Map.new()
+    by_name: Map<Vec<u8>, u32> = Map.new()
+}
+
+pub fn Epg.str_of(g: Epg, s: Span) -> str {
+    std.text.from_utf8_lossy(g.text.view_range(s.at.to_u64(), s.at.to_u64() + s.len.to_u64()))
+}
+
+priv fn lower(d: [u8]) -> Vec<u8> { [std.text.ascii_lower(b) for b in d] }
+
+/// Channel names differ between playlist and guide mostly by punctuation and a quality suffix.
+pub fn plain_name(d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < d.len {
+        while i < d.len && !is_word(d[i]) { i += 1 }
+        let a = i
+        while i < d.len && is_word(d[i]) { i += 1 }
+        let w = lower(d[a..i])
+        let quality = false
+        for q in ["hd", "fhd", "uhd", "sd", "4k", "hevc", "h265", "1080p", "720p"] {
+            if std.bytes.cmp(w, q) is .Equal { quality = true }
+        }
+        if !quality { out.push_bytes(w) }
+    }
+    out
+}
+
+priv fn is_word(b: u8) -> bool { b >= 128 || b == '+' || std.text.is_ascii_alnum(b) }
+
+/// The guide lane for a channel, by guide id first and by name second.
+pub fn Epg.lane_for(g: Epg, id: [u8], name: [u8]) -> u32 {
+    if id.len > 0 {
+        if g.by_id.lookup(lower(id)) is .Some(l) { if g.lanes[l.to_u64()].count > 0 { return l } }
+    }
+    let p = plain_name(name)
+    if p.len() > 0 {
+        if g.by_name.lookup(p) is .Some(l) { if g.lanes[l.to_u64()].count > 0 { return l } }
+    }
+    NO_LANE
+}
+
+/// Index into `progs` of the first programme in `lane` that ends after `t`.
+pub fn Epg.seek(g: Epg, lane: u32, t: i64) -> Option<u64> {
+    if lane == NO_LANE { return .None }
+    let l = g.lanes[lane.to_u64()]
+    let lo = l.first.to_u64()
+    let end = lo + l.count.to_u64()
+    let hi = end
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if g.progs[mid].end <= t { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < end { .Some(lo) } else { .None }
+}
+
+/// The programme on air at `t`.
+pub fn Epg.on_air(g: Epg, lane: u32, t: i64) -> Option<Prog> {
+    if g.seek(lane, t) is .Some(i) { if g.progs[i].start <= t { return .Some(g.progs[i]) } }
+    .None
+}
+
+/// The first programme that starts after `t`.
+pub fn Epg.next_up(g: Epg, lane: u32, t: i64) -> Option<Prog> {
+    let .Some(i) = g.seek(lane, t) else { return .None }
+    if g.progs[i].start > t { return .Some(g.progs[i]) }
+    let l = g.lanes[lane.to_u64()]
+    if i + 1 < l.first.to_u64() + l.count.to_u64() { .Some(g.progs[i + 1]) } else { .None }
+}
+
+/// `20260131183000 +0100` as Unix seconds. A missing zone means UTC.
+pub fn xmltv_time(d: [u8]) -> Option<i64> {
+    let n: [i64; 6] = [0, 1, 1, 0, 0, 0]
+    let widths: [u64; 6] = [4, 2, 2, 2, 2, 2]
+    let at: u64 = 0
+    for f in 0..6u64 {
+        if f >= 3 && (at >= d.len || !std.text.is_ascii_digit(d[at])) { break }
+        let v: i64 = 0
+        for _k in 0..widths[f] {
+            if at >= d.len || !std.text.is_ascii_digit(d[at]) { return .None }
+            v = v * 10 + (d[at] - '0').to_i64()
+            at += 1
+        }
+        n[f] = v
+    }
+    if n[1] < 1 || n[1] > 12 || n[2] < 1 || n[2] > 31 || n[0] < 1970 || n[3] > 24 || n[4] > 59 { return .None }
+    while at < d.len && d[at] == ' ' { at += 1 }
+    let zone: i64 = 0
+    if at + 5 <= d.len && (d[at] == '+' || d[at] == '-') {
+        let z: i64 = 0
+        for k in 1..5u64 {
+            if !std.text.is_ascii_digit(d[at + k]) { return .None }
+            z = z * 10 + (d[at + k] - '0').to_i64()
+        }
+        zone = (z / 100) * 3600 + (z % 100) * 60
+        if d[at] == '-' { zone = -zone }
+    }
+    .Some(days_civil(n[0], n[1], n[2]) * 86400 + n[3] * 3600 + n[4] * 60 + n[5] - zone)
+}
+
+/// Days from 1970-01-01, by Hinnant's civil calendar algorithm.
+pub fn days_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// The quoted value of `name` within a tag, or an empty slice.
+priv fn attr(d: [u8], from: u64, to: u64, name: [u8]) -> [u8] {
+    let i = std.bytes.find(d, from, to, name)
+    if i >= to { return d[from..from] }
+    let j = i + name.len
+    if j + 1 >= to || d[j] != '=' { return d[from..from] }
+    let q = d[j + 1]
+    if q != '"' && q != '\'' { return d[from..from] }
+    d[j + 2..std.bytes.find_byte(d, j + 2, to, q)]
+}
+
+/// Appends `d` with entities decoded and runs of white space collapsed.
+pub fn push_xml_text(mut out: Vec<u8>, d: [u8]) -> Span {
+    let start = out.len()
+    let i: u64 = 0
+    let src = d
+    if d.len > 12 && std.bytes.cmp(d[0..9], b"<![CDATA[") is .Equal { src = d[9..std.bytes.find(d, 9, d.len, b"]]>")] }
+    while i < src.len {
+        let b = src[i]
+        if b == '&' {
+            let semi = std.bytes.find_byte(src, i, if i + 10 < src.len { i + 10 } else { src.len }, ';')
+            if semi < src.len && src[semi] == ';' {
+                if entity(src[i + 1..semi]) is .Some(cp) {
+                    let _ = out.push_scalar(cp)
+                    i = semi + 1
+                    continue
+                }
+            }
+            out.push('&')
+            i += 1
+        } else if b <= 32 {
+            if out.len() > start && out[out.len() - 1] != ' ' { out.push(' ') }
+            i += 1
+        } else { out.push(b); i += 1 }
+    }
+    if out.len() > start && out[out.len() - 1] == ' ' { out.truncate(out.len() - 1) }
+    Span.new(start, out.len())
+}
+
+priv fn entity(e: [u8]) -> Option<u32> {
+    if e.len > 1 && e[0] == '#' {
+        let hex = e[1] == 'x' || e[1] == 'X'
+        let at: u64 = if hex { 2 } else { 1 }
+        if at >= e.len { return .None }
+        let n = std.bytes.parse_u64(e, if hex { 16 } else { 10 }, mut at) ?? 0
+        if at != e.len || n < 9 || n > 1114111 || (n >= 55296 && n <= 57343) { return .None }
+        return .Some(n.to_u32())
+    }
+    for kv in [("amp", 38u32), ("lt", 60u32), ("gt", 62u32), ("quot", 34u32), ("apos", 39u32), ("nbsp", 32u32)] {
+        if std.bytes.cmp(e, kv.0) is .Equal { return .Some(kv.1) }
+    }
+    .None
+}
+
+priv fn child(d: [u8], from: u64, to: u64, open: [u8], close: [u8]) -> [u8] {
+    let i = std.bytes.find(d, from, to, open)
+    if i >= to { return d[from..from] }
+    let gt = std.bytes.find_byte(d, i, to, '>')
+    if gt >= to || d[gt - 1] == '/' { return d[from..from] }
+    d[gt + 1..std.bytes.find(d, gt + 1, to, close)]
+}
+
+/// Longest synopsis kept, so one feed with whole articles in it cannot dominate memory.
+priv const DESC_MAX: u64 = 600
+
+@derive(Copy) priv struct Row { lane: u32, prog: Prog }
+
+/// Parses the guide, keeping programmes that overlap `from..to`.
+pub fn parse_xmltv(d: [u8], from: i64, to: i64) -> Epg {
+    let g = Epg {}
+    let rows: Vec<Row> = []
+    let at: u64 = 0
+    loop {
+        let lt = std.bytes.find_byte(d, at, d.len, '<')
+        if lt + 9 >= d.len { break }
+        if d[lt + 1] == 'c' && starts(d, lt, b"<channel") {
+            let end = std.bytes.find(d, lt, d.len, b"</channel>")
+            let gt = std.bytes.find_byte(d, lt, end, '>')
+            let id = attr(d, lt, gt, b"id")
+            if id.len > 0 {
+                let lane = lane_of(mut g, id)
+                let p = gt
+                while p < end {
+                    let nm = child(d, p, end, b"<display-name", b"</display-name>")
+                    if nm.len == 0 { break }
+                    let tmp: Vec<u8> = []
+                    let _ = push_xml_text(mut tmp, nm)
+                    let key = plain_name(tmp)
+                    if key.len() > 0 && !g.by_name.contains(key) { g.by_name.insert(move key, lane) }
+                    p = std.bytes.find(d, p, end, b"</display-name>") + 1
+                }
+            }
+            at = end
+        } else if d[lt + 1] == 'p' && starts(d, lt, b"<programme") {
+            let end = std.bytes.find(d, lt, d.len, b"</programme>")
+            let gt = std.bytes.find_byte(d, lt, end, '>')
+            let start = xmltv_time(attr(d, lt, gt, b"start"))
+            let stop = xmltv_time(attr(d, lt, gt, b"stop"))
+            let id = attr(d, lt, gt, b"channel")
+            if start is .Some(s) && id.len > 0 {
+                let e = stop ?? 0
+                if (e > from || e == 0) && s < to && s > from - 172800 {
+                    let title = push_xml_text(mut g.text, child(d, gt, end, b"<title", b"</title>"))
+                    let ds = child(d, gt, end, b"<desc", b"</desc>")
+                    let cut = if ds.len > DESC_MAX { std.bytes.utf8_safe_prefix_len(ds, DESC_MAX) } else { ds.len }
+                    let desc = push_xml_text(mut g.text, ds[0..cut])
+                    rows.push(Row { lane: lane_of(mut g, id), prog: Prog { start: s, end: e, title, desc } })
+                }
+            }
+            at = end
+        } else { at = lt + 1 }
+    }
+    rows.sort_by { a, b => if a.lane != b.lane { a.lane.cmp(b.lane) } else { a.prog.start.cmp(b.prog.start) } }
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let same_next = i + 1 < rows.len() && rows[i + 1].lane == r.lane
+        let p = r.prog
+        // A missing or overlapping end runs to the next programme, or half an hour at the last one.
+        if same_next && (p.end <= p.start || p.end > rows[i + 1].prog.start) { p.end = rows[i + 1].prog.start }
+        if p.end <= p.start { if same_next { continue }; p.end = p.start + 1800 }
+        if p.end <= from { continue }
+        let l = r.lane.to_u64()
+        if g.lanes[l].count == 0 { g.lanes[l].first = g.progs.len().to_u32() }
+        g.lanes[l].count += 1
+        g.progs.push(p)
+    }
+    g
+}
+
+priv fn lane_of(mut g: Epg, id: [u8]) -> u32 {
+    let key = lower(id)
+    if g.by_id.lookup(key) is .Some(l) { return l }
+    let l = g.lanes.len().to_u32()
+    g.lanes.push(Lane {})
+    g.by_id.insert(move key, l)
+    l
+}

@@ -1,0 +1,147 @@
+/// Movies and series: the poster wall and the page of one title.
+namespace bleed.view
+
+pub fn library(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let p = v.style(panel())
+    v.row("library", ui.Box { style: p, h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+        groups(s, mut v)
+        if s.page is .Some(i) { page(s, mut v, i); return }
+        let k = s.screen.kind().index()
+        let count = s.shown[k].len()
+        let w = s.w - bleed.app.EDGE * 2.0 - bleed.app.SIDE_W
+        if count == 0 { nothing(s, mut v, w); return }
+        let g = s.poster_grid()
+        rows(s, mut v, "posters", .Posters, w, s.extent(.Posters).0, g.row_h, (count + g.cols - 1) / g.cols) { mut v, r =>
+            v.row_ix(r, ui.Box { h: .Fixed(g.row_h), gap: bleed.app.CARD_GAP, pad: ui.Insets { left: 18.0, top: 12.0 } }) { mut v =>
+                for i in r * g.cols..std.num.min((r + 1) * g.cols, count) { card(s, mut v, i, s.shown[k][i], g, s.cursor[k] == i) }
+            }
+        }
+    }
+}
+
+priv fn card(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, ix: u64, item: u32, g: bleed.app.Grid, here: bool) {
+    let it = s.cat.items[item.to_u64()]
+    let name = s.cat.str_of(it.name)
+    v.col_ix(ix, ui.Box { w: .Fixed(g.card_w), h: .Fixed(g.row_h - 12.0) }) { mut v =>
+        let rim = v.style(ui.Style { radius: 12.0, border_w: 2.5, border: .Some(ink(if here { 1.0 } else { 0.0 })), hover_border: .Some(ink(if here { 1.0 } else { 0.6 })), pressed_border: .Some(ink(1.0)), bg: .Some(ink(0.0)), clip_children: true })
+        v.stack("art", ui.Box { style: rim, w: .Fixed(g.card_w), h: .Fixed(g.card_h) }) { mut v =>
+            v.col("in", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => picture(mut v, "p", s.picture(it.logo, bleed.app.POSTER_PX), name, g.card_w - 5.0, g.card_h - 5.0, 10.0, true) }
+            if s.saved.mark_at(it.id) is .Some(m) { if !s.saved.marks[m].done {
+                v.col("seen", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v => bar(mut v, "b", g.card_w - 24.0, 4.0, (s.saved.marks[m].pos / s.saved.marks[m].dur).to_f32(), ink(1.0), veil(0.6)) }
+            } }
+        }
+        v.on_click(.Open { item })
+        v.on_right_click(.Star { item })
+        v.describe_label(name)
+        v.spacer("s", .Fixed(1.0), .Fixed(6.0))
+        v.row("n", ui.Box { gap: 6.0, pad: ui.Insets { left: 3.0 } }) { mut v =>
+            text(mut v, "t", name, 13.0, ui.FACE_MEDIUM, ink(if here { 1.0 } else { 0.84 }), .Fill, 18.0)
+            if it.rating > 0 { text_right(mut v, "r", "${it.rating / 10}.${it.rating % 10}", 12.0, ui.FACE_REGULAR, ink(FAINT + 0.1), .Fixed(26.0), 18.0) }
+        }
+    }
+}
+
+priv fn page(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
+    let it = s.cat.items[item.to_u64()]
+    let w = s.w - bleed.app.EDGE * 2.0 - bleed.app.SIDE_W
+    let view = s.extent(.Parts).0
+    let list = s.season_parts()
+    let y = v.spring("page", s.scroll[bleed.app.Pane.Parts.at()], motion.SWIFT)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("page", ui.Box { style: clip, w: .Fixed(w), h: .Fixed(view) }) { mut v =>
+        let from = if y > bleed.app.PAGE_HEAD { ((y - bleed.app.PAGE_HEAD) / bleed.app.PART_ROW).to_u64() + 1 } else { 0 }
+        let end = std.num.min(((y + view) / bleed.app.PART_ROW).to_u64() + 1, list.len() + 1)
+        let top = if from == 0 { -y } else { bleed.app.PAGE_HEAD + (from - 1).to_f32() * bleed.app.PART_ROW - y }
+        v.list("l", ui.Box { w: .Fixed(w), h: .Fixed(view) }, ui.ListAt { first: from, end, anchor: from, top, sticky: .None, count: list.len() + 1 }) { mut v =>
+            for i in from..end { if i == 0 { page_head(s, mut v, item, w) } else { part(s, mut v, list[i - 1], it.id) } }
+        }
+        let all = s.extent(.Parts).1
+        if all > view + 1.0 { thumb(mut v, .Parts, w, view, all, y) }
+    }
+    wheel(mut v, .Parts)
+}
+
+priv fn page_head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, w: f32) {
+    let it = s.cat.items[item.to_u64()]
+    let name = s.item_name(item)
+    v.col("head", ui.Box { h: .Fixed(bleed.app.PAGE_HEAD), pad: ui.Insets { left: 18.0, top: 8.0, right: 28.0 } }) { mut v =>
+        v.row("back", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v => icon_button(mut v, "b", "Back to all titles", BACK, 32.0, 13.0, false, .ClosePage) }
+        v.spacer("s0", .Fixed(1.0), .Fixed(8.0))
+        v.row("main", ui.Box { gap: 28.0 }) { mut v =>
+            picture(mut v, "poster", s.picture(it.logo, bleed.app.POSTER_PX), name, 172.0, 258.0, 12.0, true)
+            v.col("t", ui.Box { w: .Fixed(std.num.min(w - 250.0, 720.0)), h: .Fixed(258.0) }) { mut v =>
+                text(mut v, "n", name, 32.0, DISPLAY, ink(1.0), .Fill, 43.0)
+                let facts: Vec<str> = []
+                if s.detail is .Some(d) {
+                    if d.released.len() >= 4 { facts.push(d.released[0..4].clone()) }
+                    if d.secs > 0 { facts.push("${d.secs / 60} min") }
+                    if d.genre.len() > 0 { facts.push(d.genre.clone()) }
+                }
+                if it.rating > 0 { facts.push("${it.rating / 10}.${it.rating % 10} out of 10") }
+                text(mut v, "f", if facts.len() > 0 { listed(facts) } else { s.cat.str_of(s.cat.groups[it.group.to_u64()].name) }, 13.5, ui.FACE_MEDIUM, ink(SOFT), .Fill, 20.0)
+                v.spacer("s1", .Fixed(1.0), .Fixed(10.0))
+                if s.detail is .Some(d) {
+                    if d.plot.len() > 0 { prose(mut v, "p", d.plot, 14.0, ink(0.8), std.num.min(w - 250.0, 720.0), 20.0, 4.0) }
+                    if d.cast.len() > 0 { v.spacer("s2", .Fixed(1.0), .Fixed(4.0)); text(mut v, "c", "With ${d.cast}", 12.5, ui.FACE_REGULAR, ink(FAINT + 0.1), .Fill, 18.0) }
+                }
+                v.space()
+                actions(s, mut v, item)
+            }
+        }
+        if it.kind == .Series { v.space(); seasons(s, mut v); v.spacer("s4", .Fixed(1.0), .Fixed(8.0)) }
+    }
+}
+
+priv fn actions(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
+    let it = s.cat.items[item.to_u64()]
+    v.row("act", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        if it.kind == .Movie {
+            let at = s.saved.resume_at(it.id)
+            button(mut v, "play", if at > 0.0 { "Resume at ${span(at)}" } else { "Play movie" }, PLAY, .Solid, .Play { item })
+            if at > 0.0 { button(mut v, "over", "Clear progress", "", .Quiet, .Forget { key: it.id }) }
+        } else if s.detail_busy { spinner(mut v, 26.0) }
+        else if s.detail is .Some(d) {
+            let next = s.resume_part()
+            if next is .Some(i) { let p = d.parts[i.to_u64()]; button(mut v, "play", "Continue season ${p.season}, episode ${p.number}", PLAY, .Solid, .PlayPart { at: i }) }
+            else if d.parts.len() > 0 { let list = s.season_parts(); if list.len() > 0 { button(mut v, "play", "Play episode ${d.parts[list[0].to_u64()].number}", PLAY, .Solid, .PlayPart { at: list[0] }) } }
+            else { text(mut v, "none", "Your provider lists no episodes for this title.", 13.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 20.0) }
+        } else { text(mut v, "none", "The details did not load.", 13.5, ui.FACE_REGULAR, ink(SOFT), .Fixed(170.0), 20.0); button(mut v, "again", "Try again", REFRESH, .Quiet, .Open { item }) }
+        let fav = s.saved.is_favourite(it.id)
+        icon_button(mut v, "star", if fav { "Remove from favourites" } else { "Add to favourites" }, if fav { STARRED } else { STAR }, 38.0, 16.0, false, .Star { item })
+    }
+}
+
+priv fn seasons(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("seasons", ui.Box { gap: 4.0 }) { mut v =>
+        for n in s.seasons() { chip(mut v, "s${n}", if n == 0 { "Specials" } else { "Season ${n}" }, n == s.season, .Season { n }) }
+    }
+}
+
+priv fn part(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, at: u32, show: u64) {
+    let .Some(d) = s.detail else { return }
+    let p = d.parts[at.to_u64()]
+    let key = bleed.app.part_key(show, p.url)
+    let playing = match s.now { .Some(n) => n.key == key, .None => false }
+    v.row_ix(at.to_u64() + 1, ui.Box { h: .Fixed(bleed.app.PART_ROW), pad: ui.Insets { left: 14.0, right: 28.0, bottom: 4.0 } }) { mut v =>
+        let st = v.style(ui.Style { radius: 12.0, bg: .Some(ink(if playing { 0.13 } else { 0.04 })), hover_bg: .Some(ink(0.12)), pressed_bg: .Some(ink(0.2)) })
+        v.row("r", ui.Box { style: st, h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            text(mut v, "n", "${p.number}", 20.0, DISPLAY, ink(SOFT), .Fixed(34.0), 28.0)
+            v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                text(mut v, "a", if p.title.len() > 0 { p.title } else { "Episode ${p.number}" }, 14.5, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 21.0)
+                if p.plot.len() > 0 { prose(mut v, "b", p.plot, 12.5, ink(SOFT), s.w - 560.0, 17.0, 2.0) }
+            }
+            if s.saved.mark_at(key) is .Some(m) {
+                if s.saved.marks[m].done { glyph(mut v, "done", CHECK, 14.0, ink(SOFT), 20.0) } else { bar(mut v, "b", 80.0, 4.0, (s.saved.marks[m].pos / s.saved.marks[m].dur).to_f32(), ink(0.95), ink(0.18)) }
+            }
+            if p.secs > 0 { text_right(mut v, "d", "${p.secs / 60} min", 12.5, ui.FACE_REGULAR, ink(SOFT), .Fixed(56.0), 18.0) }
+        }
+        v.on_click(.PlayPart { at })
+        v.describe_label("Episode ${p.number}, ${p.title}")
+    }
+}
+
+priv fn listed(facts: Vec<str>) -> str {
+    let out: str = ""
+    for f in facts { if out.len() > 0 { out.push(", ") }; out.push(f) }
+    out
+}

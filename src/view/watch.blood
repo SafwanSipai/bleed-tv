@@ -1,0 +1,191 @@
+/// Watch mode: the picture, and the controls that appear when the pointer moves.
+namespace bleed.view
+
+pub fn controls(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, away: f32) {
+    let .Some(n) = s.now else { return }
+    let up = v.style(ui.Style { gradient: .Some(ui.Gradient { from: veil(0.74), to: veil(0.0), vertical: true }) })
+    let low = v.style(ui.Style { gradient: .Some(ui.Gradient { from: veil(0.0), to: veil(0.94), vertical: true }) })
+    v.rect("up", ui.Box { style: up, h: .Fixed(130.0) })
+    v.col("lowbox", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("low", ui.Box { style: low, h: .Fixed(300.0) }) }
+    v.row("top", ui.Box { h: .Fixed(bleed.app.TOP), align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 150.0 } }) { mut v =>
+        icon_button(mut v, "back", "Browse channels", BACK, 36.0, 14.0, false, .Browse)
+        if s.recording.len() > 0 {
+            let d = v.style(ui.Style { bg: .Some(hot()), radius: 5.0 })
+            v.rect("rec", ui.Box { style: d, w: .Fixed(10.0), h: .Fixed(10.0) })
+            text(mut v, "rt", "Recording ${span((s.clock - s.record_since).to_f64())}", 13.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fixed(150.0), 18.0)
+        }
+        if s.sleep_at > 0 { text(mut v, "sl", "Stops at ${clock(s, s.sleep_at)}", 13.0, ui.FACE_MEDIUM, ink(SOFT), .Fixed(130.0), 18.0) }
+        v.space()
+        text_right(mut v, "clock", clock(s, s.clock), 15.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fixed(80.0), 21.0)
+    }
+    v.col("bottom", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: 28.0, right: 28.0, bottom: 20.0 - away * 14.0 } }) { mut v =>
+        if s.menu != .None && s.menu != .Sources { menu(s, mut v) }
+        caption(s, n, mut v)
+        v.spacer("s", .Fixed(1.0), .Fixed(12.0))
+        timeline(s, n, mut v)
+        v.spacer("s1", .Fixed(1.0), .Fixed(8.0))
+        buttons(s, n, mut v)
+    }
+}
+
+/// Channel, programme and how far in it is.
+priv fn caption(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>) {
+    let it = s.cat.items[n.item.to_u64()]
+    let on: Option<bleed.core.Prog> = if n.kind == .Live && n.slot is .None { s.epg.on_air(s.lane(n.item), s.clock) } else { .None }
+    v.row("caption", ui.Box { align: .End, gap: 18.0 }) { mut v =>
+        if n.kind == .Live { picture(mut v, "logo", s.picture(it.logo, bleed.app.LOGO_PX), n.title, 72.0, 54.0, 8.0, false) }
+        v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let over = if on is .Some(_) { n.title } else { n.line }
+            if over.len() > 0 { text(mut v, "o", over, 14.0, ui.FACE_SEMIBOLD, ink(0.78), .Fill, 20.0) }
+            text(mut v, "h", if on is .Some(p) { s.epg.str_of(p.title) } else { n.title }, 28.0, DISPLAY, ink(1.0), .Fill, 38.0)
+        }
+        if on is .Some(_) { if s.epg.next_up(s.lane(n.item), s.clock) is .Some(nx) {
+            v.col("next", ui.Box { w: .Fixed(260.0), gap: 2.0 }) { mut v =>
+                text_right(mut v, "a", "Next at ${clock(s, nx.start)}", 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fill, 18.0)
+                text_right(mut v, "b", s.epg.str_of(nx.title), 14.0, ui.FACE_SEMIBOLD, ink(0.9), .Fill, 20.0)
+            }
+        } }
+    }
+}
+
+priv fn timeline(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>) {
+    let w = s.w - 56.0
+    let live = n.kind == .Live && n.slot is .None
+    if live {
+        let on = s.epg.on_air(s.lane(n.item), s.clock)
+        if on is .Some(p) {
+            v.row("line", ui.Box { h: .Fixed(20.0), align: .Center, gap: 12.0 }) { mut v =>
+                text(mut v, "a", clock(s, p.start), 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fixed(62.0), 18.0)
+                bar(mut v, "b", w - 148.0, 4.0, share(p, s.clock), hot(), ink(0.24))
+                text_right(mut v, "c", clock(s, p.end), 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fixed(62.0), 18.0)
+            }
+        }
+        return
+    }
+    if s.snap.dur <= 0.0 { return }
+    let part = match s.seeking { .Some(x) => x, .None => (s.snap.pos / s.snap.dur).to_f32() }
+    let bw = w - 172.0
+    v.row("line", ui.Box { h: .Fixed(24.0), align: .Center, gap: 12.0 }) { mut v =>
+        text(mut v, "a", span(s.snap.dur * part.to_f64()), 12.5, ui.FACE_MEDIUM, ink(STRONG), .Fixed(74.0), 18.0)
+        v.stack("seek", ui.Box { w: .Fixed(bw), h: .Fixed(24.0) }) { mut v =>
+            let ready = std.num.min(part + (s.snap.ahead / s.snap.dur).to_f32(), 1.0)
+            v.col("t", ui.Box { h: .Fill, justify: .Center }) { mut v => bar(mut v, "b0", bw, 5.0, ready, ink(0.26), ink(0.18)) }
+            v.col("f", ui.Box { h: .Fill, justify: .Center }) { mut v => bar(mut v, "b1", bw, 5.0, part, ink(1.0), ink(0.0)) }
+            let knob = v.style(ui.Style { bg: .Some(ink(1.0)), radius: 8.0, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.4 })
+            v.row("k", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: std.num.max((bw - 16.0) * part, 0.0) } }) { mut v => v.rect("knob", ui.Box { style: knob, w: .Fixed(16.0), h: .Fixed(16.0) }) }
+        }
+        v.on_drag { e => .Some(.SeekAt { at: e.ratio_x(), done: e.kind == .End || e.kind == .Cancel }) }
+        v.describe_range(part, 0.0, 1.0, true, true)
+        text_right(mut v, "c", "-${span(s.snap.dur * (1.0 - part.to_f64()))}", 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fixed(74.0), 18.0)
+    }
+}
+
+priv fn buttons(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>) {
+    let live = n.kind == .Live && n.slot is .None
+    v.row("buttons", ui.Box { h: .Fixed(48.0), align: .Center, gap: 4.0 }) { mut v =>
+        icon_button(mut v, "play", if s.snap.paused { "Play" } else { "Pause" }, if s.snap.paused { PLAY } else { PAUSE }, 48.0, 20.0, true, .Pause)
+        gap(mut v, "g0", 6.0)
+        if live {
+            icon_button(mut v, "prev", "Previous channel", PREV, 40.0, 16.0, false, .Zap { by: -1 })
+            icon_button(mut v, "next", "Next channel", NEXT, 40.0, 16.0, false, .Zap { by: 1 })
+        } else if n.next_part() is .Some(_) { icon_button(mut v, "nextp", "Next episode", NEXT, 40.0, 16.0, false, .NextPart) }
+        if n.slot is .Some(_) { chip(mut v, "tolive", "Go to live", false, .BackToLive) }
+        icon_button(mut v, "mute", if s.saved.prefs.muted { "Unmute" } else { "Mute" }, if s.saved.prefs.muted { MUTED } else { LOUD }, 40.0, 16.0, false, .Mute)
+        let vol = if s.saved.prefs.muted { 0.0 } else { (s.saved.prefs.volume / 100.0).to_f32() }
+        v.stack("vol", ui.Box { w: .Fixed(110.0), h: .Fixed(32.0) }) { mut v =>
+            v.col("c", ui.Box { h: .Fill, justify: .Center }) { mut v => bar(mut v, "b", 110.0, 5.0, vol, ink(1.0), ink(0.24)) }
+        }
+        v.on_drag { e => match e.kind { .Start | .Move => .Some(.Volume { to: (e.ratio_x() * 100.0).to_f64() }), _ => .None } }
+        v.describe_range(vol, 0.0, 1.0, true, true)
+        gap(mut v, "g1", 6.0)
+        text(mut v, "pct", if s.saved.prefs.muted { "Muted" } else { "${s.saved.prefs.volume.to_i64()}%" }, 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fixed(48.0), 18.0)
+        v.space()
+        let it = s.cat.items[n.item.to_u64()]
+        let fav = s.saved.is_favourite(it.id)
+        icon_button(mut v, "star", if fav { "Remove from favourites" } else { "Add to favourites" }, if fav { STARRED } else { STAR }, 40.0, 16.0, false, .Star { item: n.item })
+        icon_button(mut v, "rec", if s.recording.len() > 0 { "Stop recording" } else { "Record" }, if s.recording.len() > 0 { STOP } else { RECORD }, 40.0, 16.0, s.recording.len() > 0, .Record)
+        if has(s, "sub") { icon_button(mut v, "sub", "Subtitles", CAPTIONS, 40.0, 16.0, s.menu == .Subtitles, .OpenMenu(.Subtitles)) }
+        icon_button(mut v, "aud", "Audio track", SOUND, 40.0, 16.0, s.menu == .Audio, .OpenMenu(.Audio))
+        if !live { icon_button(mut v, "spd", "Playback speed", SPEED, 40.0, 16.0, s.menu == .Speed, .OpenMenu(.Speed)) }
+        icon_button(mut v, "fit", "Picture size", ASPECT, 40.0, 16.0, s.menu == .Picture, .OpenMenu(.Picture))
+        icon_button(mut v, "slp", "Sleep timer", TIMER, 40.0, 16.0, s.menu == .Sleep, .OpenMenu(.Sleep))
+        icon_button(mut v, "mini", "Mini player", MINI, 40.0, 16.0, false, .Mini)
+        icon_button(mut v, "full", "Full screen", FULL, 40.0, 16.0, false, .Fullscreen)
+    }
+}
+
+priv fn has(s: bleed.app.App, kind: str) -> bool {
+    for t in s.tracks { if t.kind == kind { return true } }
+    false
+}
+
+priv fn menu(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("menurow", ui.Box { justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 0.97)), radius: 14.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, enter_dy: 6.0, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
+        v.col("menu", ui.Box { style: st, w: .Fixed(260.0) }) { mut v => match s.menu {
+            .Audio | .Subtitles => {
+                let kind = if s.menu == .Audio { "audio" } else { "sub" }
+                let any = false
+                for t in s.tracks { if t.kind == kind && t.selected { any = true } }
+                if kind == "sub" { option(mut v, 0, "Off", !any, .Subtitle { id: 0 }) }
+                for t in s.tracks { if t.kind == kind { option(mut v, t.id.to_u64(), bleed.app.track_name(t), t.selected, if kind == "sub" { .Subtitle { id: t.id } } else { .Audio { id: t.id } }) } }
+            }
+            .Speed => for x in [(0.5f64, "0.5x"), (0.75f64, "0.75x"), (1.0f64, "Normal"), (1.25f64, "1.25x"), (1.5f64, "1.5x"), (2.0f64, "2x")] { option(mut v, (x.0 * 100.0).to_u64(), x.1, s.speed == x.0, .SetSpeed { to: x.0 }) }
+            .Picture => {
+                option(mut v, 0, "Fit to window", s.saved.prefs.fit == .Contain, .Picture(.Contain))
+                option(mut v, 1, "Fill and crop", s.saved.prefs.fit == .Cover, .Picture(.Cover))
+                option(mut v, 2, "Stretch", s.saved.prefs.fit == .Stretch, .Picture(.Stretch))
+            }
+            .Sleep => {
+                option(mut v, 0, "Off", s.sleep_at == 0, .Sleep { minutes: 0 })
+                for m in [15i64, 30i64, 45i64, 60i64, 90i64, 120i64] { option(mut v, m.to_u64(), "${m} minutes", false, .Sleep { minutes: m }) }
+            }
+            _ => ()
+        } }
+    }
+}
+
+/// The middle of the screen speaks only when there is no picture to show.
+pub fn trouble(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let .Some(n) = s.now else { return }
+    let busy = match n.phase { .Opening => true, .Showing => s.snap.buffering, .Retrying { .. } => true, .Stuck { .. } => false }
+    if !busy && !(n.phase is .Stuck { .. }) { return }
+    v.col("trouble", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+        let head = v.style(ui.Style { font: ui.Font.aligned(if s.mini { 14.0 } else { 21.0 }, DISPLAY, .Center), color: .Some(ink(1.0)) })
+        let sub = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(ink(0.76)) })
+        match n.phase {
+            .Stuck { code } => {
+                v.text_box("h", "${n.title} is not playing", .Fixed(std.num.min(s.w - 40.0, 620.0)), .Fixed(30.0), head)
+                if s.mini { return }
+                v.text_box("w", why(code), .Fixed(520.0), .Fixed(42.0), sub)
+                v.row("b", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+                    button(mut v, "again", "Try again", REFRESH, .Solid, .Retry)
+                    if n.kind == .Live { button(mut v, "next", "Next channel", NEXT, .Quiet, .Zap { by: 1 }) }
+                    button(mut v, "back", "Browse", BACK, .Quiet, .Browse)
+                }
+            }
+            .Retrying { tries, .. } => { spinner(mut v, 36.0); if tries > 1 && !s.mini { v.text_box("r", "Reconnecting to ${n.title}", .Fixed(520.0), .Fixed(24.0), sub) } }
+            _ => spinner(mut v, 36.0)
+        }
+    }
+}
+
+pub fn why(code: i32) -> str {
+    match code {
+        -13 => "The server did not deliver the stream. The channel may be down, or your subscription may be in use on another device."
+        -16 => "The stream arrived, but it holds no picture or sound."
+        -17 => "The stream is in a format Bleed cannot read. The channel may be down."
+        -14 => "Windows did not open the sound device. Check that a speaker or headset is connected."
+        -15 => "Windows did not open the video output. Update the graphics driver, or turn off hardware decoding in Settings."
+        _ => "The stream stopped and did not come back."
+    }
+}
+
+priv fn mini(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let shade = v.style(ui.Style { bg: .Some(veil(0.45)), fade_enter: true, fade_exit: true })
+    v.row("mini", ui.Box { style: shade, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+        icon_button(mut v, "play", if s.snap.paused { "Play" } else { "Pause" }, if s.snap.paused { PLAY } else { PAUSE }, 48.0, 20.0, false, .Pause)
+        icon_button(mut v, "mute", if s.saved.prefs.muted { "Unmute" } else { "Mute" }, if s.saved.prefs.muted { MUTED } else { LOUD }, 48.0, 18.0, false, .Mute)
+        icon_button(mut v, "out", "Leave mini player", FULL, 48.0, 18.0, false, .Mini)
+    }
+}

@@ -1,0 +1,40 @@
+/// Bleed: a TV player that keeps the picture edge to edge and everything else on this computer.
+namespace bleed
+
+priv const NET_JOBS: u64 = 256
+priv const ART_JOBS: u64 = 512
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, std.sys.Host, std.tasks.PoolTasks } {
+        provide { ui.desktop.Host.Live, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, bleed.win.Host, bleed.win.WinHttp } {
+            // With BLEED_HOME set, everything Bleed writes stays in that folder.
+            let own = std.sys.Env.var("BLEED_HOME")
+            let home = own.clone() ?? "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/Bleed"
+            let videos = if own is .Some(o) { "${o}/Recordings" } else { "${std.sys.Env.var("USERPROFILE") ?? "."}/Videos/Bleed" }
+            std.sys.Fs.make_dir_all("${home}/art") catch { std.sys.IoError { .. } => () }
+            let net = std.sync.Channel<bleed.app.Job>.new(NET_JOBS)
+            let art = std.sync.Channel<bleed.app.Job>.new(ART_JOBS)
+            let done = std.sync.Channel<bleed.app.Done>.unbounded()
+            let out = done.sink()
+            scope {
+                // Alternating, so a computer with few cores still gets one of each.
+                let net_a = fork { bleed.app.worker(home, net, out) }
+                let art_a = fork { bleed.app.worker(home, art, out) }
+                let net_b = fork { bleed.app.worker(home, net, out) }
+                let art_b = fork { bleed.app.worker(home, art, out) }
+                let art_c = fork { bleed.app.worker(home, art, out) }
+                let art_d = fork { bleed.app.worker(home, art, out) }
+                bleed.app.run(home, videos, net, art, done)
+                // A worker may be inside a request that will not end for a while. Everything worth
+                // keeping is on disk by now, so the process ends without waiting for it.
+                bleed.win.Kernel.exit(0)
+                net_a.join_ok(); net_b.join_ok(); art_a.join_ok(); art_b.join_ok(); art_c.join_ok(); art_d.join_ok()
+            }
+            out.release()
+            done.release()
+            art.release()
+            net.release()
+            0
+        }
+    }
+}

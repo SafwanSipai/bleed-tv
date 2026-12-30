@@ -1,0 +1,117 @@
+namespace bleed.view
+
+/// One frame of the whole app. The video is a window underneath, so whatever is left unpainted
+/// here is picture.
+pub fn root(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let browse = v.spring("browse", if s.watching { 0.0 } else { 1.0 }, motion.SWIFT)
+    let chrome = v.spring("chrome", if s.controls() { 1.0 } else { 0.0 }, motion.SNAP)
+    let sheet = v.spring("sheet", if s.sheet != .None { 1.0 } else { 0.0 }, motion.SWIFT)
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        glass(s, mut v)
+        if s.now is .None { let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.srgb(24, 24, 27, 1.0), to: ui.Color.srgb(6, 6, 7, 1.0), vertical: true }) }); v.rect("idle", ui.Box { style: st, h: .Fill }) }
+        if browse > 0.004 {
+            let fade = v.style(ui.Style { opacity: browse, group_opacity: true })
+            v.stack("browse", ui.Box { style: fade, h: .Fill }) { mut v => browser(s, mut v) }
+        }
+        if s.watching { trouble(s, mut v) }
+        if s.watching && chrome > 0.004 && s.now is .Some(_) && !s.mini {
+            let fade = v.style(ui.Style { opacity: chrome, group_opacity: true })
+            v.stack("chrome", ui.Box { style: fade, h: .Fill }) { mut v => controls(s, mut v, 1.0 - chrome) }
+        }
+        if s.mini && chrome > 0.004 { mini(s, mut v) }
+        if s.show_stats && s.now is .Some(_) { stats(s, mut v) }
+        if s.digits.len() > 0 { digits(s, mut v) }
+        if s.toast is .Some(t) { toast(s, t, mut v) }
+        if sheet > 0.004 && s.sheet != .None { sheets(s, mut v, sheet) }
+    }
+    // Any movement, also over a button, keeps the controls up.
+    let still = s.watching && s.ms - s.stirred > 300
+    v.on_input_masked(ui.InputMask.of(.Move)) { move _e => if still { .Send(.Stir) } else { .Pass } }
+    keys(s, mut v)
+}
+
+/// The picture itself: a click shows it alone, a double click fills the screen, the wheel is volume.
+priv fn glass(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.rect("glass", ui.Box { h: .Fill })
+    let watching = s.watching
+    v.on_input_masked(ui.InputMask.of(.Down).with(.Wheel)) { move e => match e.kind {
+        .Down { button, clicks } => if button != .Left { .Send(.Back) } else if clicks == 2 { .Send(.Fullscreen) } else if watching { .Send(.Stir) } else { .Send(.Watch) }
+        .Wheel { dy, .. } => if watching { .Send(.VolumeBy { by: if dy > 0.0 { -5.0 } else { 5.0 } }) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+priv fn keys(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let none = ui.Mods {}
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Escape, none, .Back)
+    v.key(.Enter, none, .Enter)
+    v.key(.Up, none, .Step { dx: 0, dy: -1 })
+    v.key(.Down, none, .Step { dx: 0, dy: 1 })
+    v.key(.PageUp, none, if s.watching { .Zap { by: -1 } } else { .Step { dx: 0, dy: -8 } })
+    v.key(.PageDown, none, if s.watching { .Zap { by: 1 } } else { .Step { dx: 0, dy: 8 } })
+    v.key(ch('k'), ctrl, .Search)
+    v.key(ch('f'), ctrl, .Search)
+    v.key(ch(','), ctrl, .OpenSheet(.Settings))
+    v.key(ch('r'), ctrl, .Refresh)
+    v.key(ch('1'), ctrl, .Go(.Live))
+    v.key(ch('2'), ctrl, .Go(.Guide))
+    v.key(ch('3'), ctrl, .Go(.Movies))
+    v.key(ch('4'), ctrl, .Go(.Series))
+    v.key(.F { n: 11 }, none, .Fullscreen)
+    if s.sheet != .None { return }
+    v.key(.Left, none, .Step { dx: -1, dy: 0 })
+    v.key(.Right, none, .Step { dx: 1, dy: 0 })
+    v.key(.Space, none, .Pause)
+    v.key(.Backspace, none, .Previous)
+    for d in 0..10u8 { v.key(ch('0' + d), none, .Digit { d }) }
+    v.key(ch('/'), none, .Search)
+    v.key(ch('f'), none, .Fullscreen)
+    v.key(ch('m'), none, .Mute)
+    v.key(ch('p'), none, .Mini)
+    v.key(ch('i'), none, .Stats)
+    v.key(ch('c'), none, .CycleSubtitle)
+    v.key(ch('a'), none, .CycleAudio)
+    v.key(ch('r'), none, .Record)
+    v.key(ch('g'), none, .Go(.Guide))
+    v.key(ch('-'), none, .VolumeBy { by: -5.0 })
+    v.key(ch('='), none, .VolumeBy { by: 5.0 })
+    v.key(ch('?'), ui.Mods { shift: true }, .OpenSheet(.Shortcuts))
+    if s.now is .Some(n) { v.key(ch('s'), none, .Star { item: n.item }) }
+}
+
+priv fn ch(b: u8) -> ui.KeyIn { .Char { ch: b.to_u32() } }
+
+priv fn digits(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("digits", ui.Box { justify: .End, pad: ui.Insets { top: 72.0, right: 36.0 } }) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets.xy(22.0, 8.0), ..panel() })
+        v.row("d", ui.Box { style: st, w: .Hug, h: .Fixed(68.0), align: .Center }) { mut v => text(mut v, "n", s.digits, 40.0, DISPLAY, ink(1.0), .Hug, 50.0) }
+    }
+}
+
+priv fn toast(s: bleed.app.App, t: bleed.app.Toast, mut v: ui.View<bleed.app.Msg>) {
+    let _ = s
+    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: if s.watching { 128.0 } else { 34.0 } } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 0.98)), radius: 12.0, fade_enter: true, fade_exit: true, enter_dy: 10.0, shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.4 })
+        v.row("t", ui.Box { style: st, w: .Hug, h: .Fixed(44.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 18.0, right: if t.label.len() > 0 { 7.0 } else { 18.0 } } }) { mut v =>
+            let w = std.num.min(v.measure_text(t.text, ui.Font.sized(13.5, ui.FACE_MEDIUM)) + 4.0, 620.0)
+            text(mut v, "m", t.text, 13.5, ui.FACE_MEDIUM, ink(STRONG), .Fixed(w), 19.0)
+            if t.undo is .Some(m) { chip(mut v, "u", t.label, true, m.clone()) }
+        }
+    }
+    v.describe_live_polite()
+}
+
+priv fn stats(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("stats", ui.Box { justify: .End, pad: ui.Insets { top: 66.0, right: 14.0 } }) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets.all(16.0), ..panel() })
+        v.col("p", ui.Box { style: st, w: .Fixed(320.0), gap: 5.0 }) { mut v =>
+            for i in 0..s.stats.len() {
+                v.row_ix(i, ui.Box { gap: 10.0 }) { mut v =>
+                    text(mut v, "k", s.stats[i].0, 12.0, ui.FACE_REGULAR, ink(SOFT), .Fixed(96.0), 17.0)
+                    text(mut v, "v", s.stats[i].1, 12.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 17.0)
+                }
+            }
+        }
+    }
+}

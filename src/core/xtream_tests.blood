@@ -1,0 +1,45 @@
+namespace bleed.core
+
+test "reads logins the way people paste them" {
+    let .Some(a) = read_login(" tv.example:8080/ ", "me", "p w") else { assert false; return }
+    assert a.base == "http://tv.example:8080" && a.pass == "p w"
+    assert a.api("get_series") == "http://tv.example:8080/player_api.php?username=me&password=p%20w&action=get_series"
+    let .Some(b) = read_login("https://tv.example/get.php?username=u%40x&password=q&type=m3u_plus", "", "") else { assert false; return }
+    assert b.base == "https://tv.example" && b.user == "u@x" && b.pass == "q"
+    assert read_login("", "a", "b") is .None && read_login("http://", "a", "b") is .None && read_login("tv.example", "", "") is .None
+}
+
+test "reads an account with mixed types and works out the panel clock" {
+    let .Some(a) = parse_account(b"{\"user_info\":{\"auth\":\"1\",\"status\":\"Active\",\"exp_date\":\"1799999999\",\"max_connections\":2,\"message\":null},\"server_info\":{\"timestamp_now\":1767268799,\"time_now\":\"2026-01-01 14:00:01\"}}") else { assert false; return }
+    assert a.allowed && a.expires == 1799999999 && a.max_streams == 2 && a.zone == 7200
+    assert parse_account(b"[]") is .None && parse_account(b"<html>") is .None && parse_account(b"{\"user_info\":[]}") is .None
+}
+
+test "builds a catalog from lists, skipping entries it cannot address" {
+    let c = Catalog { login: read_login("tv.example", "u", "p") }
+    let gx = GroupIndex {}
+    let cats = parse_categories(b"[{\"category_id\":\"7\",\"category_name\":\"News \\u00e9\"},{\"category_id\":null}]", mut c)
+    let n = add_streams(b"[{\"num\":3,\"name\":\"One\",\"stream_id\":12,\"stream_icon\":null,\"category_id\":\"7\",\"tv_archive\":1,\"tv_archive_duration\":\"5\",\"extra\":{\"a\":[1]}},{\"name\":\"Bad\",\"stream_id\":\"../x\"},7,{\"name\":\"Two\",\"stream_id\":\"13\",\"category_id\":9}]", .Live, cats, mut c, mut gx)
+    assert n == 2
+    assert add_streams(b"[{\"name\":\"Film\",\"stream_id\":5,\"container_extension\":\"mkv\",\"rating\":\"7.84\"},{\"name\":\"Cut\",\"stream", .Movie, cats, mut c, mut gx) == 1
+    c.seal()
+    let one = c.items[0]
+    assert c.str_of(c.groups[one.group.to_u64()].name) == "News é" && one.number == 3 && one.catchup == .Xtream
+    assert c.address(.Live, c.str_of(one.url)) == "http://tv.example/live/u/p/12.ts"
+    assert c.items[2].rating == 78 && c.str_of(c.items[2].url) == "5.mkv"
+    assert c.replay(one, 1767268800, 1767272400, 1767280000) == .Some("http://tv.example/timeshift/u/p/60/2026-01-01:12-00/12.ts")
+    assert c.replay(c.items[1], 0, 60, 90) is .None
+}
+
+test "reads show details in either episode layout" {
+    let d = parse_detail(b"{\"info\":{\"plot\":\"P\",\"rating\":8,\"backdrop_path\":[\"http://b\"]},\"episodes\":{\"2\":[{\"id\":\"9\",\"episode_num\":1,\"title\":\"C\"}],\"1\":[{\"id\":8,\"episode_num\":\"2\",\"title\":\"B\",\"container_extension\":\"mkv\"},{\"id\":7,\"episode_num\":1,\"title\":\"A\",\"info\":[]}]}}")
+    assert d.parts.len() == 3 && d.parts[0].title == "A" && d.parts[1].title == "B" && d.parts[2].title == "C" && d.parts[1].url == "8.mkv" && d.rating == 80 && d.backdrop == "http://b"
+    assert parse_detail(b"{\"episodes\":[[{\"id\":1,\"episode_num\":1,\"title\":\"X\"}]]}").parts.len() == 1
+    assert parse_detail(b"nope").parts.len() == 0
+}
+
+test "fills every catch-up style a playlist can ask for" {
+    let c = parse_m3u(std.bytes.of_str("#EXTINF:-1 catchup=\"default\" catchup-source=\"http://a/{utc}/{duration:60}/{Y}{m}{d}?e=$${end}&x={who}\",A\nhttp://a/1\n#EXTINF:-1 catchup=\"append\" catchup-source=\"?s={utc:H-M}\",B\nhttp://a/2\n#EXTINF:-1 catchup=\"shift\",C\nhttp://a/3?t=1\n#EXTINF:-1 catchup=\"flussonic\",D\nhttp://a/ch/index.m3u8?k=1\n#EXTINF:-1 catchup=\"xc\",E\nhttp://a/live/u/p/44.ts\n"))
+    let want = ["http://a/1767268800/30/20260101?e=1767270600&x={who}", "http://a/2?s=12-00", "http://a/3?t=1&utc=1767268800&lutc=1767280000", "http://a/ch/index-1767268800-1800.m3u8?k=1", "http://a/timeshift/u/p/30/2026-01-01:12-00/44.ts"]
+    for i in 0..5u64 { assert c.replay(c.items[i], 1767268800, 1767270600, 1767280000) == .Some(want[i].clone()) }
+}

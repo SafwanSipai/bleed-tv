@@ -1,0 +1,210 @@
+/// What the background threads do: download, parse and store. Results go back over a channel and
+/// the window is woken to pick them up.
+namespace bleed.app
+
+priv const HOUR: i64 = 3600
+priv const MB: u64 = 1048576
+
+/// Runs jobs until the channel closes.
+pub fn worker(dir: str, jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>) needs { bleed.win.WinHttp, bleed.win.Kernel, bleed.win.Crypt, bleed.win.Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        match move job {
+            .Load { source, fresh } => load(dir, source, fresh, done)
+            .Guide { source, url, agent, fresh, text, who } => tell(done, guide(dir, source, url, agent, fresh, text, who))
+            .Detail { key, url, agent } => {
+                let detail: Option<bleed.core.Detail> = match move bleed.win.fetch(url, agent, 32 * MB) { .Ok(b) => .Some(bleed.core.parse_detail(b)), .Err(_) => .None }
+                tell(done, .Detail { key, detail })
+            }
+            .Art { key, url, w, h } => tell(done, .Art { key, image: art(dir, key, url, w, h) })
+            .Sweep { sources } => sweep(dir, sources)
+            .Keep { name, bytes, secret } => { let _ = keep(dir, name, move bytes, secret) }
+        }
+    }
+}
+
+priv fn tell(done: std.sync.Sink<Done>, move d: Done) needs { bleed.win.Host } {
+    let _ = done.try_send(move d)
+    bleed.win.Host.wake()
+}
+
+/// Writes beside the old file and swaps, so a crash never leaves half a file.
+pub fn keep(dir: str, name: str, move bytes: Vec<u8>, secret: bool) -> bool needs { bleed.win.Kernel, bleed.win.Crypt, std.sys.Fs } {
+    let out = if secret { bleed.win.seal(bytes) ?? [] } else { move bytes }
+    if out.len() == 0 { return false }
+    try {
+        std.sys.Fs.write("${dir}/${name}.new", out)?
+        std.sys.Fs.rename("${dir}/${name}.new", "${dir}/${name}")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn recall(dir: str, name: str, secret: bool) -> Option<Vec<u8>> needs { bleed.win.Kernel, bleed.win.Crypt, std.sys.Fs } {
+    let raw = std.sys.Fs.read("${dir}/${name}") catch { std.sys.IoError { .. } => return .None }
+    if secret { bleed.win.unseal(raw) } else { .Some(move raw) }
+}
+
+priv const ART_DAYS: i64 = 45
+
+priv fn sweep(dir: str, sources: Vec<u64>) needs { std.sys.Fs, std.sys.Clock } {
+    for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return } {
+        let mine = e.name.starts_with("list-") || e.name.starts_with("guide-")
+        let wanted = false
+        for id in sources { if e.name == "list-${id}" || e.name == "guide-${id}" { wanted = true } }
+        if mine && !wanted { discard("${dir}/${e.name}") }
+    }
+    for e in std.sys.Fs.list("${dir}/art") catch { std.sys.IoError { .. } => return } {
+        if age(dir, "art/${e.name}") > ART_DAYS * 24 * HOUR { discard("${dir}/art/${e.name}") }
+    }
+}
+
+/// A file that will not go now is tried again at the next start.
+priv fn discard(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () } }
+
+priv fn age(dir: str, name: str) -> i64 needs { std.sys.Fs, std.sys.Clock } {
+    let st = std.sys.Fs.stat("${dir}/${name}") catch { std.sys.IoError { .. } => return 1_000_000_000 }
+    (std.time.wall_ns() - st.modified.ns) / 1_000_000_000
+}
+
+priv fn load(dir: str, source: bleed.core.Source, fresh: bool, done: std.sync.Sink<Done>) needs { bleed.win.WinHttp, bleed.win.Kernel, bleed.win.Crypt, bleed.win.Host, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let name = "list-${source.id}"
+    let old: Option<Vec<u8>> = if source.kind == .File { .None } else { recall(dir, name, true) }
+    let had = false
+    if !fresh {
+        if old is .Some(raw) {
+            let stale = age(dir, name) > 12 * HOUR
+            let (cat, account) = read_list(source, raw.clone())
+            if cat.items.len() > 0 {
+                had = true
+                tell(done, .Loaded { source: source.id, cat, account, stale })
+                if !stale { return }
+            }
+        }
+    }
+    match move download(source) {
+        .Err(why) => tell(done, .LoadFailed { source: source.id, why })
+        .Ok(raw) => {
+            if had { if old is .Some(o) { if std.bytes.eq(o, raw) {
+                let _ = keep(dir, name, move raw, true)
+                tell(done, .Unchanged { source: source.id })
+                return
+            } } }
+            let (cat, account) = read_list(source, raw.clone())
+            if cat.items.len() == 0 { tell(done, .LoadFailed { source: source.id, why: "No channels were found there. Check that the link is a playlist." }); return }
+            tell(done, .Loaded { source: source.id, cat, account, stale: false })
+            if source.kind != .File { let _ = keep(dir, name, move raw, true) }
+        }
+    }
+}
+
+/// Downloads a source as one block of bytes: the playlist itself, or the panel's replies packed
+/// one after another, each behind its length.
+priv fn download(source: bleed.core.Source) -> Result<Vec<u8>, str> needs { bleed.win.WinHttp, bleed.win.Kernel, std.sys.Fs, std.tasks.Tasks } {
+    match source.kind {
+        .File => {
+            let raw = std.sys.Fs.read(source.address) catch { std.sys.IoError { .. } => return .Err("The playlist file could not be opened. It may have been moved or deleted.") }
+            .Ok(unzip(move raw, 512 * MB))
+        }
+        .Link => match move bleed.win.fetch(source.address, source.agent, 512 * MB) {
+            .Ok(b) => .Ok(unzip(move b, 512 * MB))
+            .Err(e) => .Err(e.explain())
+        }
+        .Xtream => panel(source)
+    }
+}
+
+priv const LISTS: [str; 6] = ["get_live_categories", "get_live_streams", "get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"]
+
+priv fn panel(source: bleed.core.Source) -> Result<Vec<u8>, str> needs { bleed.win.WinHttp, bleed.win.Kernel, std.tasks.Tasks } {
+    let l = bleed.core.Login { base: source.address.clone(), user: source.user.clone(), pass: source.pass.clone() }
+    let first = match move bleed.win.fetch(l.api(""), source.agent, 4 * MB) { .Ok(b) => b, .Err(e) => return .Err(e.explain()) }
+    let .Some(a) = bleed.core.parse_account(first) else { return .Err("That server did not answer like an Xtream panel. Check the address and port.") }
+    if !a.allowed { return .Err(if a.message.len() > 0 { a.message.clone() } else { "The username or password is wrong." }) }
+    if a.status.len() > 0 && a.status != "Active" { return .Err("This subscription is ${std.text.ascii_lower_str(a.status)}.") }
+    let agent = source.agent.clone()
+    let urls: Vec<str> = [l.api(x) for x in LISTS]
+    let replies = std.tasks.par_map(urls) { u => bleed.win.fetch(u, agent, 512 * MB) }
+    let out: Vec<u8> = []
+    pack(mut out, first)
+    let got: u64 = 0
+    let why = ""
+    for r in replies {
+        match r { .Ok(b) => { pack(mut out, b); got += 1 }, .Err(e) => { pack(mut out, []); why = e.explain() } }
+    }
+    if got == 0 { .Err(why) } else { .Ok(move out) }
+}
+
+priv fn pack(mut out: Vec<u8>, part: [u8]) { out.push_u64_le(part.len); out.push_bytes(part) }
+
+/// Turns downloaded or remembered bytes into a catalog.
+pub fn read_list(source: bleed.core.Source, move raw: Vec<u8>) -> (bleed.core.Catalog, Option<bleed.core.Account>) {
+    let account: Option<bleed.core.Account> = .None
+    let c = if source.kind != .Xtream { bleed.core.parse_m3u(move raw) } else {
+        let parts: Vec<(u64, u64)> = []
+        let at: u64 = 0
+        while at + 8 <= raw.len() {
+            let n = std.bytes.load_u64_le(raw, at)
+            if n > raw.len() - at - 8 { break }
+            parts.push((at + 8, at + 8 + n))
+            at += 8 + n
+        }
+        let c = bleed.core.Catalog {}
+        if parts.len() == 7 {
+            account = bleed.core.parse_account(raw.view_range(parts[0].0, parts[0].1))
+            let zone = match account { .Some(a) => a.zone, .None => 0 }
+            c.login = .Some(bleed.core.Login { base: source.address.clone(), user: source.user.clone(), pass: source.pass.clone(), zone })
+            let gx = bleed.core.GroupIndex {}
+            for k in 0..3u64 {
+                let cats = bleed.core.parse_categories(raw.view_range(parts[k * 2 + 1].0, parts[k * 2 + 1].1), mut c)
+                let _ = bleed.core.add_streams(raw.view_range(parts[k * 2 + 2].0, parts[k * 2 + 2].1), KINDS[k], cats, mut c, mut gx)
+            }
+            c.seal()
+        }
+        c
+    }
+    for it in mut c.items { it.id = bleed.core.play_key(source.id, it.id) }
+    (move c, account)
+}
+
+priv fn unzip(move b: Vec<u8>, cap: u64) -> Vec<u8> {
+    if b.len() < 3 || b[0] != 31 || b[1] != 139 { return move b }
+    std.compress.gzip.decompress(b, cap) catch { _ => [] }
+}
+
+priv fn guide(dir: str, source: u64, url: str, agent: str, fresh: bool, text: Vec<u8>, who: Vec<(bleed.core.Span, bleed.core.Span)>) -> Done needs { bleed.win.WinHttp, bleed.win.Kernel, bleed.win.Crypt, std.sys.Fs, std.sys.Clock } {
+    let name = "guide-${source}"
+    let now = std.time.wall_ns() / 1_000_000_000
+    let kept: Option<Vec<u8>> = .None
+    if !fresh || age(dir, name) < HOUR { if age(dir, name) < 10 * HOUR { kept = recall(dir, name, true) } }
+    let raw = match move kept {
+        .Some(k) => k
+        .None => match move bleed.win.fetch(url, agent, 300 * MB) {
+            .Ok(b) => { let _ = keep(dir, name, b.clone(), true); b }
+            .Err(e) => match move recall(dir, name, true) { .Some(k) => k, .None => return .GuideFailed { source, why: "The TV guide could not be downloaded. ${e.explain()}" } }
+        }
+    }
+    let epg = bleed.core.parse_xmltv(unzip(move raw, 1024 * MB), now - 86400 * 2, now + 86400 * 8)
+    if epg.progs.len() == 0 { return .GuideFailed { source, why: "The TV guide has no programmes for this week." } }
+    let lanes: Vec<u32> = []
+    for w in who { lanes.push(epg.lane_for(cut(text, w.0), cut(text, w.1))) }
+    .Guide { source, epg, lanes }
+}
+
+priv fn cut(text: Vec<u8>, s: bleed.core.Span) -> [u8] { text.view_range(s.at.to_u64(), s.at.to_u64() + s.len.to_u64()) }
+
+/// A picture scaled to fit `w` by `h`, from disk when it was fetched before.
+priv fn art(dir: str, key: u64, url: str, w: u32, h: u32) -> Option<image.Image> needs { bleed.win.WinHttp, bleed.win.Kernel, bleed.win.Crypt, std.sys.Fs } {
+    let name = "art/${key}"
+    let raw = match move recall(dir, name, false) {
+        .Some(b) => b
+        .None => match move bleed.win.fetch(url, "", 8 * MB) { .Ok(b) => { let _ = keep(dir, name, b.clone(), false); b }, .Err(_) => return .None }
+    }
+    try {
+        let full = image.decode(raw, image.Caps { max_pixels: 40_000_000 })?
+        if full.w == 0 || full.h == 0 { return .None }
+        if full.w <= w && full.h <= h { return .Some(move full) }
+        let by_w = full.h.to_u64() * w.to_u64() / full.w.to_u64()
+        let (tw, th) = if by_w <= h.to_u64() { (w, by_w.to_u32()) } else { ((full.w.to_u64() * h.to_u64() / full.h.to_u64()).to_u32(), h) }
+        .Some(image.resample(full, if tw == 0 { 1 } else { tw }, if th == 0 { 1 } else { th }, .Hamming)?)
+    } catch { _ => .None }
+}

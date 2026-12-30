@@ -1,0 +1,51 @@
+namespace bleed.core
+
+priv fn parse(s: str) -> Catalog { parse_m3u(std.bytes.of_str(s)) }
+
+test "reads names, groups, logos, numbers and the guide address" {
+    let c = parse("\u{feff}#EXTM3U url-tvg=\"http://g/epg.xml.gz,http://h/2.xml\"\r\n#EXTINF:-1 tvg-id=\"one.uk\" tvg-chno=\"101\" tvg-logo=\"http://l/1.png\" group-title=\"News, UK\",Channel One, HD\r\nhttp://s/1.ts\r\n")
+    assert c.items.len() == 1
+    assert c.name(0) == "Channel One, HD"
+    assert c.str_of(c.groups[0].name) == "News, UK"
+    assert c.str_of(c.items[0].epg) == "one.uk" && c.str_of(c.items[0].logo) == "http://l/1.png"
+    assert c.items[0].number == 101 && c.items[0].kind == .Live
+    assert c.str_of(c.epg_url) == "http://g/epg.xml.gz"
+}
+
+test "survives junk, missing titles and missing groups" {
+    let c = parse("garbage\n#EXTINF:-1\nhttp://s/a\n\n#EXTINF:-1 tvg-name=\"Named\"\n#EXTGRP:Kids\nhttp://s/b\nhttp://s/c\n#EXTINF:0,Unclosed group-title=\"x\n")
+    assert c.items.len() == 3
+    assert c.name(0) == "http://s/a" && c.str_of(c.groups[0].name) == "Ungrouped"
+    assert c.name(1) == "Named" && c.str_of(c.groups[1].name) == "Kids"
+    assert parse("").items.len() == 0
+}
+
+test "refuses addresses that could read local files" {
+    let c = parse("#EXTINF:-1,a\nfile:///C:/secret\n#EXTINF:-1,b\nedl://x\n#EXTINF:-1,c\nC:\\x.mp4\n#EXTINF:-1,d\nHTTP://ok/1\n")
+    assert c.items.len() == 1 && c.name(0) == "d"
+}
+
+test "splits movies from live and folds episodes into one show" {
+    let c = parse("#EXTINF:-1 group-title=\"Films\",Heat (1995)\nhttp://s/movie/u/p/1.mkv\n#EXTINF:-1 group-title=\"Drama\",The Wire S01E02\nhttp://s/series/u/p/2.mp4\n#EXTINF:-1 group-title=\"Drama\",The Wire - S01 E03\nhttp://s/series/u/p/3.mp4\n")
+    assert c.items.len() == 2 && c.episodes.len() == 2
+    assert c.items[0].kind == .Movie && c.items[1].kind == .Series
+    assert c.name(1) == "The Wire"
+    assert c.episodes[1].season == 1 && c.episodes[1].number == 3 && c.episodes[1].show == 1
+    assert c.count(.Movie) == 1 && c.count(.Series) == 1 && c.count(.Live) == 0
+}
+
+test "reads catch-up and per-channel request headers" {
+    let c = parse("#EXTINF:-1 catchup=\"append\" catchup-days=\"7\" catchup-source=\"?utc={utc}\",A\n#EXTVLCOPT:http-user-agent=TV/1\n#EXTVLCOPT:http-referrer=http://r/\nhttp://s/1\n#EXTINF:-1,B\nhttp://s/2\n")
+    assert c.items[0].catchup == .Append && c.items[0].catchup_days == 7
+    assert c.str_of(c.items[0].user_agent) == "TV/1" && c.str_of(c.items[0].referrer) == "http://r/"
+    assert c.items[1].user_agent.is_empty()
+}
+
+test "arbitrary bytes never trap" (seed: u64, mut t: std.Tape) {
+    let parts = ["#EXTINF:-1 ", "tvg-id=\"", "\"", ",", "\n", "http://a", "S01E", "=", "#EXTM3U url-tvg=\"", "é", "#EXTGRP:", "9999999999999999999999", " "]
+    let s = ""
+    for _i in 0..t.pick(60) { s.push(parts[t.pick(parts.len)]) }
+    let c = parse(s)
+    for i in 0..c.items.len() { let _ = c.name(i) }
+    assert true
+}

@@ -1,0 +1,126 @@
+/// One provider's channels, movies and shows. Every text field is a `Span` into one shared buffer,
+/// so a 50,000 entry playlist costs one allocation for its text instead of one per field.
+namespace bleed.core
+
+@derive(Copy, Eq, Show) pub struct Span { at: u32 = 0, len: u32 = 0 }
+
+pub fn Span.is_empty(s: Span) -> bool { s.len == 0 }
+
+pub fn Span.new(from: u64, to: u64) -> Span {
+    if to <= from { Span {} } else { Span { at: from.to_u32(), len: (to - from).to_u32() } }
+}
+
+@derive(Copy, Eq, Show, Hash) pub enum Kind { Live, Movie, Series }
+
+pub fn Kind.index(k: Kind) -> u64 { match k { .Live => 0, .Movie => 1, .Series => 2 } }
+
+/// How a provider exposes past programmes.
+@derive(Copy, Eq, Show) pub enum Catchup { None, Append, Default, Shift, Flussonic, Xtream }
+
+@derive(Copy) pub struct Item {
+    /// Survives a refresh of the same provider, so favourites and resume points key on it.
+    id: u64
+    name: Span
+    url: Span
+    logo: Span = Span {}
+    epg: Span = Span {}
+    group: u32 = 0
+    number: u32 = 0
+    kind: Kind = .Live
+    catchup: Catchup = .None
+    catchup_days: u16 = 0
+    catchup_source: Span = Span {}
+    user_agent: Span = Span {}
+    referrer: Span = Span {}
+    /// Provider rating times ten; zero when unknown.
+    rating: u16 = 0
+    /// Unix seconds the provider added this entry; zero when unknown.
+    added: i64 = 0
+}
+
+@derive(Copy) pub struct Group { name: Span, kind: Kind, count: u32 = 0 }
+
+/// One episode of a playlist show; `show` indexes `Catalog.items`.
+@derive(Copy) pub struct Episode { show: u32, season: u16, number: u16, title: Span, url: Span }
+
+pub struct Catalog {
+    text: Vec<u8> = []
+    /// `text` with ASCII upper case folded, so search never folds per keystroke.
+    folded: Vec<u8> = []
+    items: Vec<Item> = []
+    groups: Vec<Group> = []
+    episodes: Vec<Episode> = []
+    /// The guide address the playlist names, when it names one.
+    epg_url: Span = Span {}
+    /// Set for an Xtream provider, whose items hold `<stream id>.<extension>` in `url`.
+    login: Option<Login> = .None
+}
+
+pub fn Catalog.bytes(c: Catalog, s: Span) -> [u8] {
+    c.text.view_range(s.at.to_u64(), s.at.to_u64() + s.len.to_u64())
+}
+
+/// Providers mix encodings, so invalid UTF-8 is replaced rather than refused.
+pub fn Catalog.str_of(c: Catalog, s: Span) -> str { std.text.from_utf8_lossy(c.bytes(s)) }
+
+pub fn Catalog.name(c: Catalog, i: u64) -> str { c.str_of(c.items[i].name) }
+
+pub fn Catalog.push_text(mut c: Catalog, s: [u8]) -> Span {
+    let at = c.text.len()
+    c.text.push_bytes(s)
+    Span.new(at, c.text.len())
+}
+
+pub fn Catalog.count(c: Catalog, k: Kind) -> u64 {
+    let n: u64 = 0
+    for g in c.groups { if g.kind == k { n += g.count.to_u64() } }
+    n
+}
+
+/// Call once the catalog is complete: folds the text for search and counts each group.
+pub fn Catalog.seal(mut c: Catalog) {
+    let folded = Vec.with_capacity<u8>(c.text.len())
+    for b in c.text { folded.push(std.text.ascii_lower(b)) }
+    c.folded = move folded
+    for g in mut c.groups { g.count = 0 }
+    for i in 0..c.items.len() {
+        let g = c.items[i].group.to_u64()
+        c.groups[g].count += 1
+    }
+}
+
+/// FNV-1a over `parts`, separated so ("ab","c") and ("a","bc") differ.
+@overflow(wrap)
+pub fn stable_id(a: [u8], b: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for x in a { h = (h ^ x.to_u64()) * 1099511628211 }
+    h = (h ^ 255) * 1099511628211
+    for x in b { h = (h ^ x.to_u64()) * 1099511628211 }
+    h
+}
+
+/// Interns group names per kind while a catalog is built. Playlists list a group's channels
+/// together, so the last answer is usually the next one.
+pub struct GroupIndex {
+    seen: Map<Vec<u8>, u32> = Map.new()
+    last: Option<(Span, Kind, u32)> = .None
+}
+
+pub fn GroupIndex.find(mut gx: GroupIndex, mut c: Catalog, name: Span, kind: Kind) -> u32 {
+    if gx.last is .Some(l) {
+        if l.1 == kind && std.bytes.cmp(c.bytes(l.0), c.bytes(name)) is .Equal { return l.2 }
+    }
+    let key: Vec<u8> = [kind.index().to_u8()]
+    key.push_bytes(c.bytes(name))
+    let g = match gx.seen.lookup(key) {
+        .Some(g) => g
+        .None => {
+            let g = c.groups.len().to_u32()
+            c.groups.push(Group { name, kind })
+            gx.seen.insert(move key, g)
+            g
+        }
+    }
+    gx.last = .Some((name, kind, g))
+    g
+}

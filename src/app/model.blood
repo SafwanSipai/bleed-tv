@@ -1,0 +1,267 @@
+/// The whole state of the app. `update` changes it and queues `Act`s; the main loop carries those
+/// out, so nothing in here touches Windows, the network or the player.
+namespace bleed.app
+
+@derive(Copy, Eq, Show, Hash) pub enum Screen { Live, Guide, Movies, Series }
+
+pub fn Screen.kind(s: Screen) -> bleed.core.Kind {
+    match s { .Live | .Guide => .Live, .Movies => .Movie, .Series => .Series }
+}
+
+/// Which list of a kind is on show.
+@derive(Copy, Eq, Show) pub enum Pick { All, Favourites, Recent, Group { g: u32 } }
+
+/// Every independently scrolled area.
+@derive(Copy, Eq, Show) pub enum Pane { Groups, Channels, GuideRows, Posters, Parts, Results, Days, Tracks }
+
+pub const PANES: u64 = 8
+
+pub fn Pane.at(p: Pane) -> u64 {
+    match p { .Groups => 0, .Channels => 1, .GuideRows => 2, .Posters => 3, .Parts => 4, .Results => 5, .Days => 6, .Tracks => 7 }
+}
+
+@derive(Copy, Eq, Show) pub enum Sheet { None, Settings, AddLink, AddXtream, EditSource { id: u64 }, Shortcuts, About }
+
+@derive(Copy, Eq, Show) pub enum Menu { None, Audio, Subtitles, Speed, Picture, Sleep, Sources }
+
+@derive(Copy, Eq, Show) pub enum Field { Name, Address, User, Pass, Guide, Agent }
+
+pub struct Form { name: str = "", address: str = "", user: str = "", pass: str = "", guide: str = "", agent: str = "", problem: str = "", busy: bool = false }
+
+@derive(Copy, Eq, Show) pub struct Slot { start: i64, end: i64 }
+
+@derive(Copy, Eq, Show) pub enum Phase { Opening, Showing, Retrying { tries: u32, at: i64 }, Stuck { code: i32 } }
+
+/// What is in the player.
+pub struct Now {
+    item: u32
+    kind: bleed.core.Kind
+    /// Key for favourites and resume; for an episode, the episode's own key.
+    key: u64
+    title: str
+    line: str = ""
+    /// Episodes of the show, and which one this is.
+    parts: Vec<bleed.core.Part> = []
+    part: Option<u32> = .None
+    /// Set while replaying a past programme.
+    slot: Option<Slot> = .None
+    url: str
+    phase: Phase = .Opening
+    /// The address was already swapped for the panel's other container.
+    swapped: bool = false
+}
+
+@derive(Copy) pub struct Art { img: ui.ImageId, w: f32, h: f32 }
+
+pub enum ArtState { Asked, Missing, Ready(Art) }
+
+/// Work for the background threads.
+pub enum Job {
+    Load { source: bleed.core.Source, fresh: bool }
+    Guide { source: u64, url: str, agent: str, fresh: bool, text: Vec<u8>, who: Vec<(bleed.core.Span, bleed.core.Span)> }
+    Detail { key: u64, url: str, agent: str }
+    Art { key: u64, url: str, w: u32, h: u32 }
+    Keep { name: str, bytes: Vec<u8>, secret: bool }
+    /// Deletes saved lists and guides of sources not named here, and artwork unused for weeks.
+    Sweep { sources: Vec<u64> }
+}
+
+pub enum Done {
+    Loaded { source: u64, cat: bleed.core.Catalog, account: Option<bleed.core.Account>, stale: bool }
+    /// A refresh brought back exactly what was already on show.
+    Unchanged { source: u64 }
+    LoadFailed { source: u64, why: str }
+    Guide { source: u64, epg: bleed.core.Epg, lanes: Vec<u32> }
+    GuideFailed { source: u64, why: str }
+    Detail { key: u64, detail: Option<bleed.core.Detail> }
+    Art { key: u64, image: Option<image.Image> }
+}
+
+/// Effects the main loop performs after an update.
+pub enum Act {
+    Work(Job)
+    Play(bleed.win.Playing)
+    Stop
+    Set { name: str, value: str }
+    Run(Vec<str>)
+    Mini(bool)
+    ChooseFile
+    OpenLink(str)
+    SaveState
+    SaveSources
+    Quit
+}
+
+pub struct Toast { text: str, until: i64, label: str = "", undo: Option<Msg> = .None }
+
+pub struct App {
+    sources: Vec<bleed.core.Source> = []
+    saved: bleed.core.Saved = bleed.core.Saved {}
+    source: u64 = 0
+    cat: bleed.core.Catalog = bleed.core.Catalog {}
+    account: Option<bleed.core.Account> = .None
+    epg: bleed.core.Epg = bleed.core.Epg {}
+    /// Guide lane of every catalog item; `NO_LANE` without a guide.
+    lanes: Vec<u32> = []
+    /// Item index by id, for favourites, recents and marks.
+    by_id: Map<u64, u32> = Map.new()
+    loading: bool = false
+    load_problem: str = ""
+    guide_loading: bool = false
+    guide_problem: str = ""
+
+    screen: Screen = .Live
+    /// Interface hidden, picture only.
+    watching: bool = false
+    picks: Vec<Pick> = [.All, .All, .All]
+    /// Item indices on show, per kind.
+    shown: Vec<Vec<u32>> = [[], [], []]
+    cursor: Vec<u64> = [0, 0, 0]
+    scroll: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    query: str = ""
+    results: Vec<Hit> = []
+    result_at: u64 = 0
+
+    /// The movie or show whose page is open.
+    page: Option<u32> = .None
+    detail: Option<bleed.core.Detail> = .None
+    detail_busy: bool = false
+    season: u16 = 0
+
+    /// Left edge of the guide grid, Unix seconds.
+    guide_from: i64 = 0
+    /// Programme picked in the guide: item index and index into `epg.progs`.
+    prog: Option<(u32, u64)> = .None
+
+    sheet: Sheet = .None
+    menu: Menu = .None
+    form: Form = Form {}
+
+    now: Option<Now> = .None
+    /// The channel before this one, for a quick jump back.
+    before: Option<u32> = .None
+    snap: bleed.win.Snapshot = bleed.win.Snapshot {}
+    tracks: Vec<bleed.win.Track> = []
+    speed: f64 = 1.0
+    recording: str = ""
+    /// Windows itself is set to show no animations.
+    calm: bool = false
+    record_since: i64 = 0
+    stats: Vec<(str, str)> = []
+    show_stats: bool = false
+    mini: bool = false
+    full: bool = false
+    sleep_at: i64 = 0
+    digits: str = ""
+    digits_at: i64 = 0
+    /// While the seek bar is dragged, where it points, from 0 to 1.
+    seeking: Option<f32> = .None
+
+    /// Unix seconds, and milliseconds for the fades.
+    clock: i64 = 0
+    ms: i64 = 0
+    /// Offset of local time from UTC, in seconds.
+    zone: i64 = 0
+    /// Last pointer movement or key press in watch mode, in `ms`.
+    stirred: i64 = 0
+    toast: Option<Toast> = .None
+
+    art: Map<u64, ArtState> = Map.new()
+    w: f32 = 1280.0
+    h: f32 = 720.0
+    acts: Vec<Act> = []
+    /// What the Undo button of the message on show would bring back.
+    undo: Undo = .None
+}
+
+pub enum Undo {
+    None
+    Group
+    Source { at: u64, source: bleed.core.Source }
+    History { recents: Vec<u64>, marks: Vec<bleed.core.Mark> }
+}
+
+@derive(Copy, Eq, Show) pub enum Via { Name, OnNow, OnNext }
+
+/// One search result and what matched.
+@derive(Copy) pub struct Hit { item: u32, via: Via }
+
+pub enum Msg {
+    Tick
+    Nothing
+    Go(Screen)
+    Choose { pick: Pick }
+    HideGroup { kind: bleed.core.Kind, name: str }
+    ShowGroups
+    Point { kind: bleed.core.Kind, at: u64 }
+    Play { item: u32 }
+    PlayPart { at: u32 }
+    NextPart
+    PlaySlot { item: u32, prog: u64 }
+    Watch
+    Browse
+    Back
+    Zap { by: i64 }
+    Previous
+    Digit { d: u8 }
+    Star { item: u32 }
+    Open { item: u32 }
+    ClosePage
+    Season { n: u16 }
+    Prog { item: u32, prog: u64 }
+    CloseProg
+    Remind { item: u32, prog: u64 }
+    GuideBy { hours: i64 }
+    GuideNow
+    Wheel { pane: Pane, by: f32 }
+    ScrollTo { pane: Pane, y: f32 }
+    Step { dx: i64, dy: i64 }
+    Enter
+    Query(str)
+    Search
+    ClearSearch
+    Pause
+    Seek { by: f64 }
+    SeekAt { at: f32, done: bool }
+    BackToLive
+    Volume { to: f64 }
+    VolumeBy { by: f64 }
+    Mute
+    SetSpeed { to: f64 }
+    Audio { id: i64 }
+    Subtitle { id: i64 }
+    CycleSubtitle
+    CycleAudio
+    Picture(bleed.core.Fit)
+    Record
+    Mini
+    Stats
+    Sleep { minutes: i64 }
+    Stop
+    Retry
+    OpenMenu(Menu)
+    OpenSheet(Sheet)
+    CloseSheet
+    Type { field: Field, text: str }
+    AddFile
+    FileChosen(str)
+    SaveSource
+    RemoveSource { id: u64 }
+    UseSource { id: u64 }
+    Refresh
+    ToggleHardware
+    ToggleDeinterlace
+    ToggleClock
+    ToggleResume
+    ToggleMotion
+    Buffer { secs: u32 }
+    ClearHistory
+    Forget { key: u64 }
+    Link(str)
+    Fullscreen
+    Resized { w: f32, h: f32 }
+    Stir
+    Undo
+    Focus(ui.Id)
+    Quit
+}

@@ -1,0 +1,263 @@
+/// Reads M3U and M3U8 playlists in one pass. The catalog keeps the file's own bytes and points
+/// into them, so parsing copies nothing but group keys.
+namespace bleed.core
+
+/// What an `#EXTINF` line and the directives after it say about the address that follows.
+@derive(Copy) priv struct Pending {
+    name: Span = Span {}
+    logo: Span = Span {}
+    epg: Span = Span {}
+    group: Span = Span {}
+    number: u32 = 0
+    catchup: Catchup = .None
+    catchup_days: u16 = 0
+    catchup_source: Span = Span {}
+    user_agent: Span = Span {}
+    referrer: Span = Span {}
+}
+
+priv fn starts(d: [u8], at: u64, want: [u8]) -> bool {
+    at + want.len <= d.len && std.bytes.cmp(d[at..at + want.len], want) is .Equal
+}
+
+priv fn starts_fold(d: [u8], at: u64, want: [u8]) -> bool {
+    if at + want.len > d.len { return false }
+    for i in 0..want.len {
+        if std.text.ascii_lower(d[at + i]) != want[i] { return false }
+    }
+    true
+}
+
+pub fn trim(d: [u8], s: Span) -> Span {
+    let a = s.at.to_u64()
+    let b = a + s.len.to_u64()
+    while a < b && d[a] <= 32 { a += 1 }
+    while b > a && d[b - 1] <= 32 { b -= 1 }
+    Span.new(a, b)
+}
+
+pub fn span_u64(d: [u8], s: Span) -> u64 {
+    let n: u64 = 0
+    for i in s.at.to_u64()..s.at.to_u64() + s.len.to_u64() {
+        let b = d[i]
+        if b < '0' || b > '9' || n > 100_000_000_000_000 { break }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    n
+}
+
+priv fn catchup_kind(d: [u8], s: Span) -> Catchup {
+    let at = s.at.to_u64()
+    if s.len == 0 { .None }
+    else if starts_fold(d, at, b"append") { .Append }
+    else if starts_fold(d, at, b"shift") || starts_fold(d, at, b"timeshift") { .Shift }
+    else if starts_fold(d, at, b"flussonic") || starts_fold(d, at, b"fs") { .Flussonic }
+    else if starts_fold(d, at, b"xc") { .Xtream }
+    else if s.len == 1 && d[at] == '0' { .None }
+    else { .Default }
+}
+
+/// Applies one `key="value"` pair. Unknown keys are ignored.
+priv fn apply(d: [u8], k0: u64, k1: u64, val: Span, mut p: Pending) {
+    let n = k1 - k0
+    let v = trim(d, val)
+    if n == 6 && starts_fold(d, k0, b"tvg-id") { p.epg = v }
+    else if n == 8 && starts_fold(d, k0, b"tvg-logo") { p.logo = v }
+    else if n == 8 && starts_fold(d, k0, b"tvg-chno") { p.number = span_u64(d, v).to_u32() }
+    else if n == 8 && starts_fold(d, k0, b"tvg-name") && p.name.is_empty() { p.name = v }
+    else if n == 11 && starts_fold(d, k0, b"group-title") { p.group = v }
+    else if n == 7 && starts_fold(d, k0, b"catchup") { p.catchup = catchup_kind(d, v) }
+    else if n == 12 && starts_fold(d, k0, b"catchup-days") { p.catchup_days = days(d, v) }
+    else if n == 14 && starts_fold(d, k0, b"catchup-source") { p.catchup_source = v }
+    else if n == 9 && starts_fold(d, k0, b"timeshift") && p.catchup_days == 0 {
+        p.catchup_days = days(d, v)
+        if p.catchup_days > 0 && p.catchup == .None { p.catchup = .Shift }
+    }
+    else if n == 10 && starts_fold(d, k0, b"user-agent") { p.user_agent = v }
+}
+
+priv fn days(d: [u8], v: Span) -> u16 {
+    let n = span_u64(d, v)
+    if n > 365 { 365 } else { n.to_u16() }
+}
+
+/// Walks `key="value"` pairs in `d[from..to]`, returning where the title starts: just past the
+/// first comma outside quotes, or `to`.
+priv fn attrs(d: [u8], from: u64, to: u64, mut p: Pending) -> u64 {
+    let i = from
+    let word = from
+    while i < to {
+        let b = d[i]
+        if b == ',' { return i + 1 }
+        if b == ' ' || b == '\t' { i += 1; word = i; continue }
+        if b != '=' { i += 1; continue }
+        let v0 = i + 1
+        if v0 < to && d[v0] == '"' {
+            let close = std.bytes.find_byte(d, v0 + 1, to, '"')
+            apply(d, word, i, Span.new(v0 + 1, close), mut p)
+            i = if close < to { close + 1 } else { to }
+        } else {
+            let e = v0
+            while e < to && d[e] != ' ' && d[e] != ',' { e += 1 }
+            apply(d, word, i, Span.new(v0, e), mut p)
+            i = e
+        }
+        word = i
+    }
+    to
+}
+
+/// `S01E02`, `S1 E2` or `1x02` at the end of a title: where it starts, the season and the episode.
+pub fn episode_tag(d: [u8], s: Span) -> Option<(u64, u16, u16)> {
+    let a = s.at.to_u64()
+    let end = a + s.len.to_u64()
+    let i = a
+    while i + 3 < end {
+        let boundary = i == a || d[i - 1] == ' ' || d[i - 1] == '.' || d[i - 1] == '-' || d[i - 1] == '('
+        if boundary && (d[i] == 'S' || d[i] == 's') {
+            let (season, j) = number(d, i + 1, end)
+            if j > i + 1 {
+                while j < end && (d[j] == ' ' || d[j] == '.') { j += 1 }
+                if j < end && (d[j] == 'E' || d[j] == 'e') {
+                    let (ep, k) = number(d, j + 1, end)
+                    if k > j + 1 { return .Some((i, season, ep)) }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn number(d: [u8], from: u64, end: u64) -> (u16, u64) {
+    let n: u64 = 0
+    let i = from
+    while i < end && i < from + 4 && d[i] >= '0' && d[i] <= '9' {
+        n = n * 10 + (d[i] - '0').to_u64()
+        i += 1
+    }
+    (n.to_u16(), i)
+}
+
+priv fn contains(d: [u8], s: Span, needle: [u8]) -> bool {
+    let e = s.at.to_u64() + s.len.to_u64()
+    std.bytes.find(d, s.at.to_u64(), e, needle) < e
+}
+
+/// A file extension marks a finished recording; Xtream style paths name the kind outright.
+priv fn kind_of(d: [u8], url: Span) -> Kind {
+    if contains(d, url, b"/series/") { return .Series }
+    if contains(d, url, b"/movie/") { return .Movie }
+    let a = url.at.to_u64()
+    let e = a + url.len.to_u64()
+    let q = std.bytes.find_byte(d, a, e, '?')
+    for ext in [".mp4", ".mkv", ".avi", ".mov", ".m4v", ".wmv"] {
+        if q >= a + 4 && starts_fold(d, q - 4, ext) { return .Movie }
+    }
+    .Live
+}
+
+/// The addresses a playlist may name. mpv accepts many more, including ones that read local
+/// files or join other inputs, and a playlist comes from a stranger.
+pub fn playable(d: [u8], url: Span) -> bool {
+    let at = url.at.to_u64()
+    for scheme in ["http://", "https://", "rtmp://", "rtmps://", "rtsp://", "rtsps://", "rtp://", "udp://", "srt://", "mms://", "mmsh://"] {
+        if url.len.to_u64() > scheme.len() && starts_fold(d, at, scheme) { return true }
+    }
+    false
+}
+
+/// Parses a whole playlist. Lines that make no sense are skipped, never fatal; an empty result
+/// means the file held no playable address.
+pub fn parse_m3u(move raw: Vec<u8>) -> Catalog {
+    let c = Catalog { text: move raw }
+    let gx = GroupIndex {}
+    let shows: Map<Vec<u8>, u32> = Map.new()
+    let ungrouped = c.push_text(b"Ungrouped")
+    let body = ungrouped.at.to_u64()
+    let p = Pending {}
+    let sticky_group = Span {}
+    let at: u64 = if starts(c.text, 0, b"\xEF\xBB\xBF") { 3 } else { 0 }
+    while at < body {
+        let nl = std.bytes.find_byte(c.text, at, body, '\n')
+        let line = trim(c.text, Span.new(at, nl))
+        at = nl + 1
+        if line.is_empty() { continue }
+        let s = line.at.to_u64()
+        let e = s + line.len.to_u64()
+        if c.text[s] == '#' {
+            if starts_fold(c.text, s, b"#extinf:") {
+                p = Pending {}
+                let title = attrs(c.text, s + 8, e, mut p)
+                let t = trim(c.text, Span.new(title, e))
+                if !t.is_empty() { p.name = t }
+            } else if starts_fold(c.text, s, b"#extgrp:") {
+                sticky_group = trim(c.text, Span.new(s + 8, e))
+            } else if starts_fold(c.text, s, b"#extvlcopt:http-user-agent=") {
+                p.user_agent = trim(c.text, Span.new(s + 27, e))
+            } else if starts_fold(c.text, s, b"#extvlcopt:http-referrer=") {
+                p.referrer = trim(c.text, Span.new(s + 25, e))
+            } else if starts_fold(c.text, s, b"#extm3u") {
+                c.epg_url = header_epg(c.text, s + 7, e)
+            }
+            continue
+        }
+        if !playable(c.text, line) { p = Pending {}; continue }
+        let name = if p.name.is_empty() { line } else { p.name }
+        let group = if !p.group.is_empty() { p.group } else if !sticky_group.is_empty() { sticky_group } else { ungrouped }
+        let kind = kind_of(c.text, line)
+        let tag = if kind == .Live { Option<(u64, u16, u16)>.None } else { episode_tag(c.text, name) }
+        if tag is .Some(t) {
+            let title = trim_dash(c.text, Span.new(name.at.to_u64(), t.0))
+            if !title.is_empty() {
+                let show = show_index(mut c, mut gx, mut shows, title, group, p)
+                c.episodes.push(Episode { show, season: t.1, number: t.2, title: name, url: line })
+                p = Pending {}
+                continue
+            }
+        }
+        let k: Kind = if kind == .Series { .Movie } else { kind }
+        let g = gx.find(mut c, group, k)
+        c.items.push(Item {
+            id: stable_id(c.bytes(line), b""), name, url: line, logo: p.logo, epg: p.epg, group: g
+            number: p.number, kind: k, catchup: p.catchup, catchup_days: p.catchup_days
+            catchup_source: p.catchup_source, user_agent: p.user_agent, referrer: p.referrer
+        })
+        p = Pending {}
+    }
+    c.seal()
+    c
+}
+
+priv fn trim_dash(d: [u8], s: Span) -> Span {
+    let b = s.at.to_u64() + s.len.to_u64()
+    while b > s.at.to_u64() && (d[b - 1] <= 32 || d[b - 1] == '-' || d[b - 1] == '.' || d[b - 1] == '(') { b -= 1 }
+    trim(d, Span.new(s.at.to_u64(), b))
+}
+
+priv fn show_index(mut c: Catalog, mut gx: GroupIndex, mut shows: Map<Vec<u8>, u32>, title: Span, group: Span, p: Pending) -> u32 {
+    let g = gx.find(mut c, group, .Series)
+    let key: Vec<u8> = []
+    key.push_u32_le(g)
+    key.push_bytes(c.bytes(title))
+    if shows.lookup(key) is .Some(i) { return i }
+    let i = c.items.len().to_u32()
+    let id = stable_id(c.bytes(title), c.bytes(group))
+    c.items.push(Item { id, name: title, url: Span {}, logo: p.logo, group: g, kind: .Series })
+    shows.insert(move key, i)
+    i
+}
+
+priv fn header_epg(d: [u8], from: u64, to: u64) -> Span {
+    for key in ["url-tvg=\"", "x-tvg-url=\"", "tvg-url=\""] {
+        let i = std.bytes.find(d, from, to, key)
+        if i < to {
+            let a = i + key.len()
+            let all = Span.new(a, std.bytes.find_byte(d, a, to, '"'))
+            // Several addresses may be listed; the first is the provider's preferred one.
+            let e = all.at.to_u64() + all.len.to_u64()
+            return trim(d, Span.new(a, std.bytes.find_byte(d, a, e, ',')))
+        }
+    }
+    Span {}
+}

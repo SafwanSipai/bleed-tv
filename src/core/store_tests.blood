@@ -1,0 +1,29 @@
+namespace bleed.core
+
+test "saved state survives a round trip and bad files mean a fresh start" {
+    let s = Saved {}
+    s.visit(18446744073709551615)
+    assert s.flip_favourite(7) && !s.flip_favourite(7) && s.flip_favourite(8)
+    s.mark(Mark { id: 1, item: 2, title: "A \"b\" é", pos: 300.5, dur: 1000.0, at: 5 })
+    let t = read_saved(std.bytes.of_str(std.json.encode(s)))
+    assert t.recents[0] == 18446744073709551615 && t.is_favourite(8) && t.resume_at(1) == 300.5 && t.marks[0].title == "A \"b\" é"
+    assert read_saved(b"{\"prefs\":{\"volume\":40.0}}").prefs.hardware
+    assert read_saved(b"garbage").favourites.len() == 0 && read_sources(b"").len() == 0
+}
+
+test "resume ignores the first minute and the credits" {
+    let s = Saved {}
+    s.mark(Mark { id: 1, item: 1, title: "", pos: 20.0, dur: 1000.0, at: 0 })
+    assert s.marks.len() == 0
+    s.mark(Mark { id: 1, item: 1, title: "", pos: 960.0, dur: 1000.0, at: 0 })
+    assert s.resume_at(1) == 0.0 && s.marks[0].done
+    s.mark(Mark { id: 1, item: 1, title: "", pos: 100.0, dur: 0.0, at: 0 })
+    assert s.marks.len() == 0
+}
+
+test "recents keep one entry per channel, newest first" {
+    let s = Saved {}
+    for i in 0..100u64 { s.visit(i) }
+    s.visit(98)
+    assert s.recents.len() == 60 && s.recents[0] == 98 && s.recents[1] == 99 && s.recents[2] == 97
+}

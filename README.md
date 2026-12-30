@@ -1,0 +1,63 @@
+# Bleed
+
+A free TV player for Windows. It plays the playlist or Xtream login you already have. It comes with no channels.
+
+Bleed runs on your PC. It has no account, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name.
+
+## Install
+
+1. Unzip `Bleed-1.0.0-windows-x64.zip` anywhere.
+2. Run `Bleed.exe`.
+3. Add an Xtream login, a playlist link or an M3U file.
+
+The program is not code signed, so Windows may show a SmartScreen warning the first time.
+
+Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encrypted for your Windows account. Recordings go to `Videos\Bleed`. To uninstall, delete the unzipped folder and `%LOCALAPPDATA%\Bleed`.
+
+## What it does
+
+- Live TV, movies and series from M3U and Xtream sources
+- TV guide from XMLTV, with reminders, and replay on channels that support it
+- Search across channels, titles and what is on now and next
+- Recording, mini player, full screen, sleep timer, audio and subtitle tracks
+- Favourites, recently watched, continue watching, hidden groups (right-click a group)
+- Automatic reconnection when a channel drops
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Up, Down | Change channel while watching, or move in a list |
+| Enter | Play, or show the list while watching |
+| Escape | Back |
+| 0 to 9 | Go to a channel number |
+| Backspace | Previous channel |
+| Space | Pause |
+| Left, Right | Seek 10 seconds |
+| `-`, `=`, M | Volume down, volume up, mute |
+| F or F11 | Full screen |
+| P | Mini player |
+| R | Record |
+| S | Favourite |
+| C, A | Next subtitles, next audio track |
+| G | Guide |
+| I | Stream details |
+| `/` or Ctrl+K | Search |
+| Shift+/ | All shortcuts |
+
+## Build
+
+Bleed is written in [Blood](https://blood-lang.org) 0.0.28. `env.sh` expects the Blood toolchain in `.toolchain/` and LLVM in `.toolchain/llvm/`. The DLLs belong in `vendor/bin/`. `licences/README.txt` says where each one comes from.
+
+```sh
+. ./env.sh
+blood test
+blood build bleed.main --dev -o build/bleed.exe   # copy vendor/bin/*.dll next to it
+bash tools/release.sh                             # makes the zip in dist/
+```
+
+`tools/mock.py` is a pretend provider for testing. Set `BLEED_HOME` to keep a test run's files in their own folder, and `BLEED_SILENT=1` to send no sound to the speakers.
+
+## Licences
+
+Video is played by mpv and FFmpeg under the LGPL. See `licences/`.

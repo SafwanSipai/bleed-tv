@@ -1,0 +1,133 @@
+namespace bleed.view
+
+priv const NAMES: [(bleed.app.Screen, str); 4] = [(.Live, "Live"), (.Guide, "Guide"), (.Movies, "Movies"), (.Series, "Series")]
+
+pub const SEARCH_W: f32 = 260.0
+
+/// Width of the row of tabs, for the titlebar's clickable area.
+pub const TABS_W: f32 = 330.0
+
+pub fn browser(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: veil(0.72), to: veil(0.0), vertical: true }) })
+    v.rect("shade", ui.Box { style: shade, h: .Fixed(96.0) })
+    if s.sources.len() == 0 { titlebar(s, mut v); welcome(s, mut v); return }
+    v.col("body", ui.Box { h: .Fill, pad: ui.Insets { left: bleed.app.EDGE, top: bleed.app.TOP, right: bleed.app.EDGE, bottom: bleed.app.EDGE } }) { mut v =>
+        if s.cat.items.len() == 0 { waiting(s, mut v) }
+        else if s.query.len() > 0 { found(s, mut v) }
+        else { match s.screen {
+            .Live => live(s, mut v)
+            .Guide => guide(s, mut v)
+            .Movies | .Series => library(s, mut v)
+        } }
+    }
+    titlebar(s, mut v)
+    if s.menu == .Sources { source_menu(s, mut v) }
+}
+
+priv fn titlebar(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("title", ui.Box { h: .Fixed(bleed.app.TOP), align: .Center, pad: ui.Insets { left: 20.0, right: 150.0 } }) { mut v =>
+        if s.sources.len() == 0 { return }
+        v.row("tabs", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            for n in NAMES {
+                let count = match n.0 { .Live | .Guide => 1u64, .Movies => s.cat.count(.Movie), .Series => s.cat.count(.Series) }
+                if count > 0 || s.screen == n.0 { chip(mut v, n.1, n.1, s.screen == n.0 && s.query.len() == 0, .Go(n.0)) }
+            }
+        }
+        v.space()
+        let box = v.style(ui.Style { bg: .Some(ink(0.10)), radius: 10.0, hover_bg: .Some(ink(0.14)) })
+        v.row("search", ui.Box { style: box, w: .Fixed(SEARCH_W), h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 9.0, right: 4.0 } }) { mut v =>
+            glyph(mut v, "i", SEARCH, 13.0, ink(SOFT), 20.0)
+            let st = v.style(ui.Style { font: ui.Font.sized(13.5, ui.FACE_REGULAR), color: .Some(ink(if s.query.len() == 0 { SOFT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.0)), pad: ui.Insets.xy(5.0, 0.0) })
+            v.field("q", "Search", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: st }) { move t => .Query(t) }
+            submits(mut v)
+            if s.query.len() > 0 { icon_button(mut v, "x", "Clear search", CLOSE, 26.0, 10.0, false, .ClearSearch) }
+        }
+        gap(mut v, "g", 8.0)
+        icon_button(mut v, "sources", "Switch source", TV, 34.0, 15.0, s.menu == .Sources, .OpenMenu(.Sources))
+        icon_button(mut v, "settings", "Settings", GEAR, 34.0, 15.0, false, .OpenSheet(.Settings))
+    }
+}
+
+priv fn source_menu(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.row("sources-menu", ui.Box { justify: .End, pad: ui.Insets { top: 52.0, right: 150.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 0.98)), radius: 12.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
+        v.col("m", ui.Box { style: st, w: .Fixed(270.0) }) { mut v =>
+            for i in 0..s.sources.len() { option(mut v, i, s.sources[i].name, s.sources[i].id == s.source, .UseSource { id: s.sources[i].id }) }
+            option(mut v, 900, "Refresh channels", false, .Refresh)
+            option(mut v, 901, "Manage sources", false, .OpenSheet(.Settings))
+        }
+    }
+}
+
+/// One line of a menu, ticked when chosen.
+pub fn option(mut v: ui.View<bleed.app.Msg>, ix: u64, label: str, on: bool, move msg: bleed.app.Msg) {
+    let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(0.12)), pressed_bg: .Some(ink(0.2)), bg: .Some(ink(0.0)) })
+    v.row_ix(ix, ui.Box { style: st, h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 10.0, right: 12.0 } }) { mut v =>
+        glyph(mut v, "c", if on { CHECK } else { "" }, 12.0, ink(STRONG), 18.0)
+        gap(mut v, "g", 8.0)
+        text(mut v, "l", label, 13.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, ink(STRONG), .Fill, 19.0)
+    }
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// First run: three ways in, nothing else.
+priv fn welcome(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    let _ = s
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+        let big = v.style(ui.Style { font: ui.Font.aligned(54.0, DISPLAY, .Center), color: .Some(ink(1.0)) })
+        v.text_box("name", "Bleed", .Fixed(600.0), .Fixed(70.0), big)
+        let sub = v.style(ui.Style { font: ui.Font.aligned(16.0, ui.FACE_REGULAR, .Center), color: .Some(ink(SOFT)) })
+        v.text_box("sub", "Add the playlist or login from your TV provider.", .Fixed(600.0), .Fixed(24.0), sub)
+        v.spacer("s", .Fixed(1.0), .Fixed(22.0))
+        v.row("ways", ui.Box { w: .Hug, gap: 14.0 }) { mut v =>
+            way(mut v, "x", TV, "Xtream login", "Server, username, password", .OpenSheet(.AddXtream))
+            way(mut v, "l", LINK, "Playlist link", "An M3U or M3U8 address", .OpenSheet(.AddLink))
+            way(mut v, "f", FOLDER, "Playlist file", "An M3U file on this PC", .AddFile)
+        }
+        v.spacer("s2", .Fixed(1.0), .Fixed(26.0))
+        let small = v.style(ui.Style { font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), color: .Some(ink(FAINT)) })
+        v.text_box("priv", "Bleed has no channels of its own. Your lists and logins stay on this PC.", .Fixed(600.0), .Fixed(18.0), small)
+    }
+}
+
+priv fn way(mut v: ui.View<bleed.app.Msg>, key: str, icon: str, name: str, line: str, move msg: bleed.app.Msg) {
+    let st = v.style(ui.Style { bg: .Some(ink(0.07)), hover_bg: .Some(ink(0.13)), pressed_bg: .Some(ink(0.2)), radius: 16.0, pad: ui.Insets.all(20.0), border_w: 1.0, border: .Some(ink(0.08)) })
+    v.col(key, ui.Box { style: st, w: .Fixed(214.0), h: .Fixed(150.0) }) { mut v =>
+        glyph(mut v, "i", icon, 26.0, ink(STRONG), 30.0)
+        v.spacer("s", .Fixed(1.0), .Fill)
+        text(mut v, "n", name, 16.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 23.0)
+        text(mut v, "d", line, 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 18.0)
+    }
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+/// Nothing to list yet: still loading, or the reason it failed.
+priv fn waiting(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
+    v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+        let big = v.style(ui.Style { font: ui.Font.aligned(22.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+        if s.load_problem.len() == 0 {
+            spinner(mut v, 34.0)
+            v.text_box("t", "Loading your channels", .Fixed(600.0), .Fixed(30.0), big)
+            return
+        }
+        v.text_box("t", "Your channels did not load", .Fixed(600.0), .Fixed(30.0), big)
+        let sub = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(ink(SOFT)) })
+        v.text_box("w", s.load_problem, .Fixed(560.0), .Fixed(44.0), sub)
+        v.row("b", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            button(mut v, "r", "Try again", REFRESH, .Solid, .Refresh)
+            button(mut v, "e", "Edit source", EDIT, .Quiet, .OpenSheet(.EditSource { id: s.source }))
+        }
+    }
+}
+
+/// A turning arc.
+pub fn spinner(mut v: ui.View<bleed.app.Msg>, size: f32) {
+    v.canvas("spin", ui.Size { w: size, h: size }) { mut c, t =>
+        let a = ((t.seconds() * 7.0) % 6.283185307).to_f32()
+        let mid = ui.canvas.Pt { x: size / 2.0, y: size / 2.0 }
+        c.arc(mid, size / 2.0 - 2.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 2.5, ink: ink(0.16) })
+        c.arc(mid, size / 2.0 - 2.0, a, a + 1.7, ui.canvas.StrokeStyle { width: 2.5, ink: ink(0.95), caps: 1 })
+    }
+}

@@ -1,0 +1,8 @@
+.toolchain/
+vendor/bin/
+build/
+dist/
+.audit/
+todo.md
+*.exe
+*.pdb
