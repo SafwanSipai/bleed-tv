@@ -31,7 +31,7 @@ pub fn update(mut s: App, move m: Msg) {
             s.picks[kind.index()] = pick
             s.page = .None
             s.relist(kind)
-            s.cursor[kind.index()] = 0
+            s.cursor[kind.index()] = if kind == .Live { s.past_headings(0, 1) } else { 0 }
             s.scroll[s.pane().at()] = 0.0
         }
         .HideGroup { kind, name } => {
@@ -61,6 +61,7 @@ pub fn update(mut s: App, move m: Msg) {
         .ShowGroups => { s.saved.hidden = []; for k in 0..3u64 { s.relist(KINDS[k]) }; s.acts.push(.SaveState); s.say("All groups are showing.") }
         .Point { kind, at } => s.cursor[kind.index()] = at
         .Play { item } => {
+            if s.cat.items[item.to_u64()].heading { return }
             let kind = s.cat.items[item.to_u64()].kind
             if s.toast is .Some(t) { if t.label == "Watch" { s.toast = .None } }
             if kind == .Series { s.open_item(item); return }
@@ -254,8 +255,8 @@ pub fn App.step(mut s: App, dx: i64, dy: i64) {
     let k = s.screen.kind().index()
     let count = s.shown[k].len()
     match s.screen {
-        .Live => { if dy != 0 { s.cursor[k] = shift(s.cursor[k], dy, count); s.reveal(.Channels, s.cursor[k]) } else { s.step_group(dx) } }
-        .Guide => if dy != 0 { s.cursor[k] = shift(s.cursor[k], dy, count); s.reveal(.GuideRows, s.cursor[k]) } else { s.guide_from = guide_limit(s.guide_from + dx * 1800, s.clock) }
+        .Live => { if dy != 0 { s.cursor[k] = s.past_headings(shift(s.cursor[k], dy, count), dy); s.reveal(.Channels, s.cursor[k]) } else { s.step_group(dx) } }
+        .Guide => if dy != 0 { if s.guided.len() > 0 { let r = shift(s.guide_row(s.cursor[k]), dy, s.guided.len()); s.cursor[k] = s.guided[r]; s.reveal(.GuideRows, r) } } else { s.guide_from = guide_limit(s.guide_from + dx * 1800, s.clock) }
         .Movies | .Series => {
             let cols = s.poster_grid().cols.to_i64()
             s.cursor[k] = shift(s.cursor[k], dx + dy * cols, count)
@@ -319,6 +320,7 @@ pub fn App.choose_track(mut s: App, kind: str, id: i64) {
 }
 
 pub fn App.cycle(mut s: App, kind: str) {
+    if s.now is .None { return }
     let ids: Vec<i64> = if kind == "sub" { [0] } else { [] }
     let at: u64 = 0
     for t in s.tracks { if t.kind == kind { if t.selected { at = ids.len() }; ids.push(t.id) } }

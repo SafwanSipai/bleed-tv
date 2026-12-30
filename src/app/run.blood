@@ -207,7 +207,8 @@ priv fn frame(mut s: App, mut rig: Rig) needs { bleed.win.Mpv, bleed.win.User, b
     // bars are left. A wider film keeps its bars unless the person asks to fill the window.
     let shape = s.snap.shape
     let room = rig.bounds.right.to_f64() / std.num.max(rig.bounds.bottom, 1).to_f64()
-    let crop = s.saved.prefs.fit == .Cover || (shape > 0.0 && shape / room < 1.09 && room / shape < 1.09)
+    // Between channels the shape is unknown and the last picture is still up, so it stays as it is.
+    let crop = s.saved.prefs.fit == .Cover || (shape <= 0.0 && rig.crop) || (shape > 0.0 && shape / room < 1.09 && room / shape < 1.09)
     if crop != rig.crop { rig.crop = crop; rig.player.set("panscan", if crop { "1.0" } else { "0.0" }) }
     ease_off(s, mut rig)
     // The pointer goes with the controls. Windows brings it back at the first movement.

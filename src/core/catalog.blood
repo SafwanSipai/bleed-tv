@@ -36,6 +36,8 @@ pub fn Kind.index(k: Kind) -> u64 { match k { .Live => 0, .Movie => 1, .Series =
     rating: u16 = 0
     /// Unix seconds the provider added this entry; zero when unknown.
     added: i64 = 0
+    /// A row like "##### SPORT #####" that only titles the channels below it.
+    heading: bool = false
 }
 
 @derive(Copy) pub struct Group { name: Span, kind: Kind, count: u32 = 0 }
@@ -85,8 +87,48 @@ pub fn Catalog.seal(mut c: Catalog) {
     for g in mut c.groups { g.count = 0 }
     for i in 0..c.items.len() {
         let g = c.items[i].group.to_u64()
+        if c.items[i].kind == .Live && is_heading(c.bytes(c.items[i].name)) { c.items[i].heading = true; continue }
         c.groups[g].count += 1
     }
+}
+
+priv fn is_rule(b: u8) -> bool { b == '#' || b == '=' || b == '*' || b == '-' || b == '_' || b == '~' || b == '+' || b == '|' }
+
+/// Whether a name is set between rules of at least two marks, as providers write section titles.
+pub fn is_heading(name: [u8]) -> bool {
+    let (a, b) = inner(name)
+    a >= 2 && name.len - b >= 2 && b > a
+}
+
+/// Where the words start and end once the marks and spaces around them are left out.
+priv fn inner(name: [u8]) -> (u64, u64) {
+    let a: u64 = 0
+    let b = name.len
+    while a < b && (is_rule(name[a]) || name[a] == ' ') { a += 1 }
+    while b > a && (is_rule(name[b - 1]) || name[b - 1] == ' ') { b -= 1 }
+    (a, b)
+}
+
+pub fn heading_text(name: str) -> str {
+    let d = std.bytes.of_str(name)
+    let (a, b) = inner(d)
+    std.text.from_utf8_lossy(d.view_range(a, b))
+}
+
+/// Splits "4K-EN - The Harbour" into the provider's tag and the title. The tag is empty when the
+/// part before the dash does not look like one.
+pub fn split_tag(name: str) -> (str, str) {
+    let d = std.bytes.of_str(name)
+    let i: u64 = 0
+    while i + 3 < d.len() && i <= 10 {
+        if i >= 2 && d[i] == ' ' && d[i + 1] == '-' && d[i + 2] == ' ' {
+            return (std.text.from_utf8_lossy(d.view_range(0, i)), std.text.from_utf8_lossy(d.view_range(i + 3, d.len())))
+        }
+        let b = d[i]
+        if !((b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '+' || b == '/') { break }
+        i += 1
+    }
+    ("", name.clone())
 }
 
 /// FNV-1a over `parts`, separated so ("ab","c") and ("a","bc") differ.

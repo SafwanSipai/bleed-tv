@@ -5,6 +5,11 @@ pub const TOP: f32 = 56.0
 pub const EDGE: f32 = 14.0
 pub const SIDE_W: f32 = 224.0
 pub const LIST_W: f32 = 408.0
+
+/// The lists take a share of a wide window, so long names fit.
+pub fn App.side_w(s: App) -> f32 { SIDE_W + spare(s.w) * 0.16 }
+pub fn App.list_w(s: App) -> f32 { LIST_W + spare(s.w) * 0.12 }
+priv fn spare(w: f32) -> f32 { if w < 1280.0 { 0.0 } else if w > 2080.0 { 800.0 } else { w - 1280.0 } }
 pub const GUIDE_ROW: f32 = 60.0
 pub const GUIDE_NAME_W: f32 = 212.0
 pub const GUIDE_HEAD: f32 = 52.0
@@ -17,11 +22,11 @@ pub const CARD_GAP: f32 = 18.0
 @derive(Copy) pub struct Grid { cols: u64, card_w: f32, card_h: f32, row_h: f32 }
 
 pub fn App.poster_grid(s: App) -> Grid {
-    let room = s.w - EDGE * 2.0 - SIDE_W - 44.0
+    let room = s.w - EDGE * 2.0 - s.side_w() - 44.0
     let cols = ((room + CARD_GAP) / (148.0 + CARD_GAP)).to_u64()
     if cols < 2 { cols = 2 }
     let card_w = (room - CARD_GAP * (cols - 1).to_f32()) / cols.to_f32()
-    Grid { cols, card_w, card_h: card_w * 1.5, row_h: card_w * 1.5 + 54.0 }
+    Grid { cols, card_w, card_h: card_w * 1.5, row_h: card_w * 1.5 + 66.0 }
 }
 
 pub fn App.guide_h(s: App) -> f32 { s.h - TOP - EDGE - GUIDE_HEAD - if s.prog is .Some(_) { PROG_H } else { 0.0 } }
@@ -58,14 +63,14 @@ pub fn App.wishes(s: App) -> Vec<Wish> {
     let list = s.shown[k].len()
     let (a, b) = match s.screen {
         .Live => window(s.scroll[Pane.Channels.at()], s.extent(.Channels).0, ROW, list)
-        .Guide => window(s.scroll[Pane.GuideRows.at()], s.extent(.GuideRows).0, GUIDE_ROW, list)
+        .Guide => window(s.scroll[Pane.GuideRows.at()], s.extent(.GuideRows).0, GUIDE_ROW, s.guided.len())
         .Movies | .Series => {
             let g = s.poster_grid()
             let (x, y) = window(s.scroll[Pane.Posters.at()], s.extent(.Posters).0, g.row_h, (list + g.cols - 1) / g.cols)
             (x * g.cols, if y * g.cols > list { list } else { y * g.cols })
         }
     }
-    for i in a..b { want(s, s.shown[k][i], mut out) }
+    for i in a..b { want(s, s.shown[k][if s.screen == .Guide { s.guided[i] } else { i }], mut out) }
     out
 }
 

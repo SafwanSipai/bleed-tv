@@ -3,7 +3,7 @@ namespace bleed.view
 pub fn live(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.row("live", ui.Box { h: .Fill, gap: bleed.app.EDGE }) { mut v =>
         let p = v.style(panel())
-        v.row("lists", ui.Box { style: p, w: .Fixed(bleed.app.SIDE_W + bleed.app.LIST_W), h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+        v.row("lists", ui.Box { style: p, w: .Fixed(s.side_w() + s.list_w()), h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
             groups(s, mut v)
             channels(s, mut v)
         }
@@ -19,7 +19,7 @@ pub fn groups(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let total = 0u64
     for g in list { total += s.cat.groups[g.to_u64()].count.to_u64() }
     let view = s.extent(.Groups).0
-    rows(s, mut v, "groups", .Groups, bleed.app.SIDE_W, view, bleed.app.GROUP_ROW, list.len() + 3) { mut v, i =>
+    rows(s, mut v, "groups", .Groups, s.side_w(), view, bleed.app.GROUP_ROW, list.len() + 3) { mut v, i =>
         match i {
             0 => group_row(mut v, i, ALL, if kind == .Live { "All channels" } else if kind == .Movie { "All movies" } else { "All series" }, total, pick == .All, .Choose { pick: .All })
             1 => group_row(mut v, i, STAR, "Favourites", 0, pick == .Favourites, .Choose { pick: .Favourites })
@@ -50,12 +50,19 @@ priv fn group_row(mut v: ui.View<bleed.app.Msg>, ix: u64, icon: str, name: str, 
 priv fn channels(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let view = s.extent(.Channels).0
     let count = s.shown[0].len()
-    if count == 0 { nothing(s, mut v, bleed.app.LIST_W); return }
-    rows(s, mut v, "channels", .Channels, bleed.app.LIST_W, view, bleed.app.ROW, count) { mut v, i =>
+    if count == 0 { nothing(s, mut v, s.list_w()); return }
+    rows(s, mut v, "channels", .Channels, s.list_w(), view, bleed.app.ROW, count) { mut v, i =>
         v.row_ix(i, ui.Box { h: .Fixed(bleed.app.ROW), pad: ui.Insets { left: 3.0, right: 14.0, top: 1.0, bottom: 1.0 } }) { mut v =>
-            channel(s, mut v, s.shown[0][i], s.cursor[0] == i, "", .Play { item: s.shown[0][i] })
+            let item = s.shown[0][i]
+            if s.cat.items[item.to_u64()].heading { heading(mut v, bleed.core.heading_text(s.item_name(item))) }
+            else { channel(s, mut v, item, s.cursor[0] == i, "", .Play { item }) }
         }
     }
+}
+
+/// The provider's own title for the channels below it.
+priv fn heading(mut v: ui.View<bleed.app.Msg>, name: str) {
+    v.row("h", ui.Box { h: .Fixed(bleed.app.ROW - 2.0), align: .End, pad: ui.Insets { left: 12.0, right: 12.0, bottom: 7.0 } }) { mut v => text(mut v, "n", name, 13.0, SEMIBOLD, ink(SOFT), .Fill, 18.0) }
 }
 
 /// An empty list says why, and what to do about it.
@@ -101,7 +108,7 @@ pub fn channel(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, here:
         if s.saved.is_favourite(it.id) { gap(mut v, "g2", 8.0); glyph(mut v, "fav", STARRED, 11.0, soft, 14.0) }
         // The channel that is on carries the red dot in place of its number.
         if playing { let d = v.style(ui.Style { bg: .Some(hot()), radius: 4.0 }); v.row("on-now", ui.Box { w: .Fixed(42.0), justify: .End }) { mut v => v.rect("dot", ui.Box { style: d, w: .Fixed(8.0), h: .Fixed(8.0) }) } }
-        else if it.number > 0 { gap(mut v, "g3", 8.0); text_right(mut v, "num", "${it.number}", 12.0, REGULAR, if here { soot(0.5) } else { ink(FAINT) }, .Fixed(34.0), 17.0) }
+        else if it.number > 0 { gap(mut v, "g3", 8.0); text_right(mut v, "num", "${it.number}", 12.0, REGULAR, if here { soot(0.5) } else { ink(FAINT) }, .Fixed(42.0), 17.0) }
     }
     v.on_click(move msg)
     v.on_right_click(.Star { item })
@@ -116,7 +123,7 @@ priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let it = s.cat.items[item.to_u64()]
     let lane = s.lane(item)
     let on = s.epg.on_air(lane, s.clock)
-    let w = s.w - bleed.app.EDGE * 3.0 - bleed.app.SIDE_W - bleed.app.LIST_W
+    let w = s.w - bleed.app.EDGE * 3.0 - s.side_w() - s.list_w()
     v.col("info", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
         let p = v.style(ui.Style { pad: ui.Insets.all(22.0), ..panel() })
         v.col("card", ui.Box { style: p, w: .Fixed(std.num.min(w, 640.0)), gap: 4.0 }) { mut v =>

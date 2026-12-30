@@ -49,3 +49,19 @@ test "arbitrary bytes never trap" (seed: u64, mut t: std.Tape) {
     for i in 0..c.items.len() { let _ = c.name(i) }
     assert true
 }
+
+test "titles between rules are headings, not channels, and are left out of search and counts" {
+    let c = parse_m3u(std.bytes.of_str("#EXTINF:-1 group-title=\"G\",##### SPORT #####\nhttp://a/1\n#EXTINF:-1 group-title=\"G\",Sport One\nhttp://a/2\n#EXTINF:-1 group-title=\"G\",24-7 Sport --\nhttp://a/3\n"))
+    assert c.items[0].heading && !c.items[1].heading && !c.items[2].heading
+    assert heading_text(c.name(0)) == "SPORT"
+    assert search(c, "sport", .None, 10) == [1u32, 2u32]
+    assert c.groups[0].count == 2
+    assert !is_heading(b"#####") && !is_heading(b"") && !is_heading(b"A")
+}
+
+test "a provider's tag is split from the title only when it looks like one" {
+    assert split_tag("4K-TOP - Ghost Harbour (2026)") == ("4K-TOP", "Ghost Harbour (2026)")
+    assert split_tag("EN - Wren") == ("EN", "Wren")
+    assert split_tag("Alien - Covenant") == ("", "Alien - Covenant")
+    assert split_tag("X - Y") == ("", "X - Y") && split_tag("") == ("", "")
+}

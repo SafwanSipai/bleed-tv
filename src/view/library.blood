@@ -8,7 +8,7 @@ pub fn library(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         if s.page is .Some(i) { page(s, mut v, i); return }
         let k = s.screen.kind().index()
         let count = s.shown[k].len()
-        let w = s.w - bleed.app.EDGE * 2.0 - bleed.app.SIDE_W
+        let w = s.w - bleed.app.EDGE * 2.0 - s.side_w()
         if count == 0 { nothing(s, mut v, w); return }
         let g = s.poster_grid()
         rows(s, mut v, "posters", .Posters, w, s.extent(.Posters).0, g.row_h, (count + g.cols - 1) / g.cols) { mut v, r =>
@@ -34,8 +34,10 @@ priv fn card(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, ix: u64, item: u32
         v.on_right_click(.Star { item })
         v.describe_label(name)
         v.spacer("s", .Fixed(1.0), .Fixed(6.0))
-        v.row("n", ui.Box { gap: 6.0, pad: ui.Insets { left: 3.0 } }) { mut v =>
-            text(mut v, "t", name, 13.0, MEDIUM, ink(if here { 1.0 } else { 0.84 }), .Fill, 18.0)
+        let (tag, title) = bleed.core.split_tag(name)
+        v.row("n", ui.Box { pad: ui.Insets { left: 3.0 } }) { mut v => text(mut v, "t", title, 13.0, MEDIUM, ink(if here { 1.0 } else { 0.84 }), .Fill, 18.0) }
+        v.row("m", ui.Box { gap: 6.0, pad: ui.Insets { left: 3.0 } }) { mut v =>
+            text(mut v, "g", tag, 12.0, REGULAR, ink(FAINT + 0.1), .Fill, 18.0)
             if it.rating > 0 { text_right(mut v, "r", "${it.rating / 10}.${it.rating % 10}", 12.0, REGULAR, ink(FAINT + 0.1), .Fixed(26.0), 18.0) }
         }
     }
@@ -43,7 +45,7 @@ priv fn card(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, ix: u64, item: u32
 
 priv fn page(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
     let it = s.cat.items[item.to_u64()]
-    let w = s.w - bleed.app.EDGE * 2.0 - bleed.app.SIDE_W
+    let w = s.w - bleed.app.EDGE * 2.0 - s.side_w()
     let view = s.extent(.Parts).0
     let list = s.season_parts()
     let y = v.spring("page", s.scroll[bleed.app.Pane.Parts.at()], motion.SWIFT)
@@ -69,7 +71,7 @@ priv fn page_head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, w:
         v.spacer("s0", .Fixed(1.0), .Fixed(8.0))
         v.row("main", ui.Box { gap: 28.0 }) { mut v =>
             picture(mut v, "poster", s.picture(it.logo, bleed.app.POSTER_PX), name, 172.0, 258.0, 12.0, true)
-            v.col("t", ui.Box { w: .Fixed(std.num.min(w - 250.0, 720.0)), h: .Fixed(258.0) }) { mut v =>
+            v.col("t", ui.Box { w: .Fixed(std.num.min(w - 250.0, 860.0)), h: .Fixed(258.0) }) { mut v =>
                 text(mut v, "n", name, 32.0, SEMIBOLD, ink(1.0), .Fill, 43.0)
                 let facts: Vec<str> = []
                 if s.detail is .Some(d) {
@@ -81,7 +83,7 @@ priv fn page_head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, w:
                 text(mut v, "f", if facts.len() > 0 { listed(facts) } else { s.cat.str_of(s.cat.groups[it.group.to_u64()].name) }, 13.5, MEDIUM, ink(SOFT), .Fill, 20.0)
                 v.spacer("s1", .Fixed(1.0), .Fixed(10.0))
                 if s.detail is .Some(d) {
-                    if d.plot.len() > 0 { prose(mut v, "p", d.plot, 14.0, ink(0.8), std.num.min(w - 250.0, 720.0), 20.0, 4.0) }
+                    if d.plot.len() > 0 { prose(mut v, "p", d.plot, 14.0, ink(0.8), std.num.min(w - 250.0, 860.0), 20.0, 5.0) }
                     if d.cast.len() > 0 { v.spacer("s2", .Fixed(1.0), .Fixed(4.0)); text(mut v, "c", "With ${d.cast}", 12.5, REGULAR, ink(FAINT + 0.1), .Fill, 18.0) }
                 }
                 v.space()

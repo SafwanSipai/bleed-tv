@@ -161,3 +161,24 @@ test "the quality readout names the size and the nearest standard rate" {
     assert bleed.view.quality(bleed.win.Snapshot { w: 720, h: 576, fps: 0.0 }) == "576p"
     assert bleed.view.quality(bleed.win.Snapshot {}) == ""
 }
+
+test "headings are never tuned to, and the guide lists only channels with programmes" {
+    let s = App { clock: 1_000_000, ms: 1_000_000_000 }
+    s.sources = [bleed.core.Source { id: 5, name: "Home", kind: .Link, address: "http://a/list" }]
+    s.open_source(5, true)
+    s.finish(.Loaded { source: 5, cat: bleed.core.parse_m3u(std.bytes.of_str("#EXTINF:-1,## A ##\nhttp://a/0\n#EXTINF:-1,One\nhttp://a/1\n#EXTINF:-1,== B ==\nhttp://a/2\n#EXTINF:-1,Two\nhttp://a/3\n")), account: .None, stale: false })
+    assert s.cursor[0] == 1
+    update(mut s, .Play { item: 0 })
+    assert s.now is .None
+    update(mut s, .Play { item: 1 })
+    update(mut s, .Zap { by: 1 })
+    assert title(s) == "Two"
+    update(mut s, .Zap { by: 1 })
+    assert title(s) == "One"
+    update(mut s, .Zap { by: -1 })
+    assert title(s) == "Two"
+    assert s.guided == [1u64, 3u64]
+    s.lanes = [bleed.core.NO_LANE, bleed.core.NO_LANE, bleed.core.NO_LANE, 0]
+    s.relist_guide()
+    assert s.guided == [3u64]
+}

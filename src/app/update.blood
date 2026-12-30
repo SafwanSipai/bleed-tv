@@ -36,6 +36,37 @@ pub fn App.relist(mut s: App, kind: bleed.core.Kind) {
     }
     s.shown[k] = move out
     if s.cursor[k] >= s.shown[k].len() { s.cursor[k] = 0 }
+    if kind == .Live { s.cursor[0] = s.past_headings(s.cursor[0], 1); s.relist_guide() }
+}
+
+/// The guide lists only channels that have programmes; most providers have none for most channels.
+pub fn App.relist_guide(mut s: App) {
+    let out: Vec<u64> = []
+    for i in 0..s.shown[0].len() {
+        let item = s.shown[0][i]
+        if s.cat.items[item.to_u64()].heading { continue }
+        if s.lanes.len() == 0 || s.lane(item) != bleed.core.NO_LANE { out.push(i) }
+    }
+    s.guided = move out
+}
+
+/// The guide row at or after place `at` in the channel list.
+pub fn App.guide_row(s: App, at: u64) -> u64 {
+    for i in 0..s.guided.len() { if s.guided[i] >= at { return i } }
+    if s.guided.len() > 0 { s.guided.len() - 1 } else { 0 }
+}
+
+/// The nearest channel from `at` in the direction of `by`, turning back when only headings remain.
+pub fn App.past_headings(s: App, at: u64, by: i64) -> u64 {
+    let n = s.shown[0].len().to_i64()
+    for d in [by, -by] {
+        let i = at.to_i64()
+        while i >= 0 && i < n {
+            if !s.cat.items[s.shown[0][i.to_u64()].to_u64()].heading { return i.to_u64() }
+            i += if d < 0 { -1 } else { 1 }
+        }
+    }
+    at
 }
 
 priv fn push_known(s: App, id: u64, kind: bleed.core.Kind, mut out: Vec<u32>) {
@@ -134,6 +165,7 @@ pub fn App.finish(mut s: App, move d: Done) {
             s.epg = move epg
             s.lanes = move lanes
             s.prog = .None
+            s.relist_guide()
             s.guide_loading = false
             s.guide_problem = ""
         }
@@ -174,7 +206,8 @@ pub fn App.ask_guide(mut s: App, fresh: bool) {
     let url = if named.len() > 0 { named } else if s.cat.login is .Some(l) { l.guide() } else { s.cat.str_of(s.cat.epg_url) }
     if url.len() == 0 { s.guide_problem = "This source has no TV guide."; return }
     s.guide_loading = true
-    let who = [(it.epg, it.name) for it in s.cat.items]
+    // Only channels have programmes; blank names keep the places of everything else.
+    let who = [if it.kind == .Live && !it.heading { (it.epg, it.name) } else { (bleed.core.Span {}, bleed.core.Span {}) } for it in s.cat.items]
     let text = s.cat.text.clone()
     let agent = s.sources[i].agent.clone()
     s.acts.push(.Work(.Guide { source: s.source, url, agent, fresh, text, who }))
@@ -188,7 +221,7 @@ pub fn App.extent(s: App, p: Pane) -> (f32, f32) {
     match p {
         .Groups => (s.h - TOP - 28.0, (s.groups_of(s.screen.kind()).len() + 3).to_f32() * GROUP_ROW)
         .Channels => (s.h - TOP - 28.0, s.shown[0].len().to_f32() * ROW)
-        .GuideRows => (s.guide_h(), s.shown[0].len().to_f32() * GUIDE_ROW)
+        .GuideRows => (s.guide_h(), s.guided.len().to_f32() * GUIDE_ROW)
         .Posters => {
             let g = s.poster_grid()
             (s.h - TOP - 28.0, ((s.shown[s.screen.kind().index()].len() + g.cols - 1) / g.cols).to_f32() * g.row_h + 24.0)
@@ -246,7 +279,7 @@ pub fn App.start(mut s: App, i: u32) {
 /// Moves the selection to an item, when the list on show holds it.
 pub fn App.point_at(mut s: App, i: u32) {
     let k = s.cat.items[i.to_u64()].kind.index()
-    for at in 0..s.shown[k].len() { if s.shown[k][at] == i { s.cursor[k] = at; if k == 0 { s.reveal(.Channels, at); s.reveal(.GuideRows, at) }; return } }
+    for at in 0..s.shown[k].len() { if s.shown[k][at] == i { s.cursor[k] = at; if k == 0 { s.reveal(.Channels, at); s.reveal(.GuideRows, s.guide_row(at)) }; return } }
 }
 
 pub fn part_key(show: u64, url: str) -> u64 {
@@ -474,6 +507,8 @@ pub fn App.zap(mut s: App, by: i64) {
     if s.now is .Some(n) { for i in 0..list.len() { if list[i] == n.item { at = i.to_i64() } } }
     let count = list.len().to_i64()
     let next = ((at + by) % count + count) % count
+    for _ in 0..list.len() { if !s.cat.items[list[next.to_u64()].to_u64()].heading { break }; next = (next + if by < 0 { count - 1 } else { 1 }) % count }
+    if s.cat.items[list[next.to_u64()].to_u64()].heading { return }
     s.cursor[0] = next.to_u64()
     s.start(list[next.to_u64()])
 }
@@ -485,9 +520,9 @@ pub fn App.tune(mut s: App) {
     s.digits = ""
     for i in 0..s.cat.items.len() {
         let it = s.cat.items[i]
-        if it.kind == .Live && it.number.to_u64() == n && n > 0 { s.start(i.to_u32()); return }
+        if it.kind == .Live && !it.heading && it.number.to_u64() == n && n > 0 { s.start(i.to_u32()); return }
     }
-    if n > 0 && n <= s.shown[0].len() { let i = s.shown[0][n - 1]; s.start(i) } else { s.say("There is no channel ${n}.") }
+    if n > 0 && n <= s.shown[0].len() && !s.cat.items[s.shown[0][n - 1].to_u64()].heading { let i = s.shown[0][n - 1]; s.start(i) } else { s.say("There is no channel ${n}.") }
 }
 
 pub fn App.tick(mut s: App) {

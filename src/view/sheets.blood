@@ -172,7 +172,7 @@ priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
 }
 
 priv fn about(mut v: ui.View<bleed.app.Msg>) {
-    para(mut v, "a", "Bleed 1.1.3 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "a", "Bleed 1.1.4 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
     para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
     para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
     v.row("l", ui.Box { gap: 8.0 }) { mut v =>

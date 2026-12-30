@@ -30,8 +30,29 @@ pub fn score(name: [u8], needles: Vec<Vec<u8>>) -> u32 {
         }
         total += best
     }
+    // The words side by side, as typed, beat the same words in another order.
+    if needles.len() > 1 && in_order(name, needles) { total += 100 }
     let short = if name.len < 40 { 40 - name.len } else { 0 }
     total * 64 + short.to_u32() + 1
+}
+
+priv fn in_order(name: [u8], needles: Vec<Vec<u8>>) -> bool {
+    let at: u64 = 0
+    while at < name.len {
+        let i = std.bytes.find(name, at, name.len, needles[0])
+        if i >= name.len { return false }
+        let k = i
+        let ok = i == 0 || !is_word(name[i - 1])
+        for w in needles {
+            if !ok { break }
+            if k > i { if k < name.len && name[k] == ' ' { k += 1 } else { ok = false; break } }
+            if k + w.len() > name.len || std.bytes.find(name, k, k + w.len(), w) != k { ok = false; break }
+            k += w.len()
+        }
+        if ok { return true }
+        at = i + 1
+    }
+    false
 }
 
 /// Best matches first, provider order among equals.
@@ -41,6 +62,7 @@ pub fn search(c: Catalog, query: str, kind: Option<Kind>, limit: u64) -> Vec<u32
     if needles.len() == 0 { return [] }
     for i in 0..c.items.len() {
         let it = c.items[i]
+        if it.heading { continue }
         if kind is .Some(k) { if it.kind != k { continue } }
         let s = score(c.folded.view_range(it.name.at.to_u64(), it.name.at.to_u64() + it.name.len.to_u64()), needles)
         if s > 0 { hits.push(Hit { item: i.to_u32(), score: s }) }

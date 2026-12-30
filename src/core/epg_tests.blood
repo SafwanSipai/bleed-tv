@@ -44,3 +44,8 @@ test "search needs every word and prefers word starts" {
     assert search(c, "sport", .None, 1) == [1u32]
     assert search(c, "zzz", .None, 10).len() == 0 && search(c, "  ", .None, 10).len() == 0
 }
+
+test "search puts the words as typed above the same words in another order" {
+    let c = parse_m3u(std.bytes.of_str("#EXTINF:-1,ONE: BBC EARTH\nhttp://a/1\n#EXTINF:-1,UK: BBC ONE WEST\nhttp://a/2\n"))
+    assert search(c, "bbc one", .None, 10) == [1u32, 0u32]
+}

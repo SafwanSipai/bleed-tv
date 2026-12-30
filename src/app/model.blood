@@ -116,6 +116,8 @@ pub struct App {
     picks: Vec<Pick> = [.All, .All, .All]
     /// Item indices on show, per kind.
     shown: Vec<Vec<u32>> = [[], [], []]
+    /// Places in `shown[0]` that the guide lists.
+    guided: Vec<u64> = []
     cursor: Vec<u64> = [0, 0, 0]
     scroll: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     query: str = ""

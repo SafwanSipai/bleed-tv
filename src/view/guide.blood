@@ -4,14 +4,15 @@ pub fn guide(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let p = v.style(panel())
     v.col("guide", ui.Box { style: p, h: .Fill }) { mut v =>
         head(s, mut v)
-        let count = s.shown[0].len()
+        let count = s.guided.len()
         let h = s.guide_h()
         if s.epg.progs.len() == 0 { no_guide(s, mut v, h) }
-        else if count == 0 { nothing(s, mut v, s.w - bleed.app.EDGE * 2.0) }
+        else if s.shown[0].len() == 0 { nothing(s, mut v, s.w - bleed.app.EDGE * 2.0) }
+        else if count == 0 { unlisted(mut v, h) }
         else {
             let w = s.w - bleed.app.EDGE * 2.0
             v.stack("grid", ui.Box { h: .Fixed(h) }) { mut v =>
-                rows(s, mut v, "lanes", .GuideRows, w, h, bleed.app.GUIDE_ROW, count) { mut v, i => lane(s, mut v, i) }
+                rows(s, mut v, "lanes", .GuideRows, w, h, bleed.app.GUIDE_ROW, count) { mut v, i => lane(s, mut v, i, s.guided[i]) }
                 let x = (s.clock - s.guide_from).to_f32() / 60.0 * bleed.app.PX_MIN
                 if x >= 0.0 && x < w - bleed.app.GUIDE_NAME_W {
                     let st = v.style(ui.Style { bg: .Some(hot()) })
@@ -41,10 +42,17 @@ priv fn head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     wheel(mut v, .Days)
 }
 
-priv fn lane(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, i: u64) {
-    let item = s.shown[0][i]
+priv fn unlisted(mut v: ui.View<bleed.app.Msg>, h: f32) {
+    v.col("unlisted", ui.Box { h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+        let a = v.style(ui.Style { font: ui.Font.aligned(17.0, SEMIBOLD, .Center), color: .Some(ink(STRONG)) })
+        v.text_box("h", "No channel in this group has a TV guide", .Fixed(560.0), .Fixed(25.0), a)
+    }
+}
+
+priv fn lane(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, i: u64, at: u64) {
+    let item = s.shown[0][at]
     let it = s.cat.items[item.to_u64()]
-    let here = s.cursor[0] == i
+    let here = s.cursor[0] == at
     let name = s.item_name(item)
     v.row_ix(i, ui.Box { h: .Fixed(bleed.app.GUIDE_ROW), align: .Center }) { mut v =>
         let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if here { 0.12 } else { 0.0 })), hover_bg: .Some(ink(0.16)), pressed_bg: .Some(ink(0.24)) })
