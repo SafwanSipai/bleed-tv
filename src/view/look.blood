@@ -5,8 +5,7 @@
 namespace bleed.view
 
 pub const ICONS: u8 = 16
-/// Inter, in the cuts the interface uses. Large headings take the display cut.
-pub const DISPLAY: u8 = 17
+/// Inter, in the weights the interface uses.
 pub const REGULAR: u8 = 18
 pub const MEDIUM: u8 = 19
 pub const SEMIBOLD: u8 = 20
@@ -24,9 +23,9 @@ pub const STRONG: f32 = 0.96
 pub const SOFT: f32 = 0.64
 pub const FAINT: f32 = 0.42
 
-/// Opaque enough to read over any picture, thin enough that the picture still moves behind it.
+/// Solid, because letters over a see-through surface come out heavy and ragged.
 pub fn panel() -> ui.Style {
-    ui.Style { bg: .Some(ui.Color.srgb(14, 14, 16, 0.88)), radius: 16.0, border_w: 1.0, border: .Some(ink(0.07)), clip_children: true, shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.35 }
+    ui.Style { bg: .Some(ui.Color.srgb(18, 18, 20, 1.0)), radius: 16.0, border_w: 1.0, border: .Some(ink(0.07)), clip_children: true, shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.35 }
 }
 
 pub fn text<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, color: ui.Color, w: ui.Sizing, h: f32) {

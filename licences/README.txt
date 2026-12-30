@@ -24,6 +24,6 @@ vcruntime140.dll
   The Microsoft Visual C++ runtime, unmodified, from the Visual Studio 2022 redistributable files.
 
 fonts/Inter*.ttf
-  Inter 4.1 by The Inter Project Authors, unmodified.
+  Inter 4.1 by The Inter Project Authors, with the hinting removed by tools/fonts.py.
   Licence: SIL Open Font License 1.1. See Inter.txt.
   https://github.com/rsms/inter

@@ -70,7 +70,7 @@ priv fn page_head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, w:
         v.row("main", ui.Box { gap: 28.0 }) { mut v =>
             picture(mut v, "poster", s.picture(it.logo, bleed.app.POSTER_PX), name, 172.0, 258.0, 12.0, true)
             v.col("t", ui.Box { w: .Fixed(std.num.min(w - 250.0, 720.0)), h: .Fixed(258.0) }) { mut v =>
-                text(mut v, "n", name, 32.0, DISPLAY, ink(1.0), .Fill, 43.0)
+                text(mut v, "n", name, 32.0, SEMIBOLD, ink(1.0), .Fill, 43.0)
                 let facts: Vec<str> = []
                 if s.detail is .Some(d) {
                     if d.released.len() >= 4 { facts.push(d.released[0..4].clone()) }
@@ -125,7 +125,7 @@ priv fn part(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, at: u32, show: u64
     v.row_ix(at.to_u64() + 1, ui.Box { h: .Fixed(bleed.app.PART_ROW), pad: ui.Insets { left: 14.0, right: 28.0, bottom: 4.0 } }) { mut v =>
         let st = v.style(ui.Style { radius: 12.0, bg: .Some(ink(if playing { 0.13 } else { 0.04 })), hover_bg: .Some(ink(0.12)), pressed_bg: .Some(ink(0.2)) })
         v.row("r", ui.Box { style: st, h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            text(mut v, "n", "${p.number}", 20.0, DISPLAY, ink(SOFT), .Fixed(34.0), 28.0)
+            text(mut v, "n", "${p.number}", 20.0, SEMIBOLD, ink(SOFT), .Fixed(34.0), 28.0)
             v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                 text(mut v, "a", if p.title.len() > 0 { p.title } else { "Episode ${p.number}" }, 14.5, SEMIBOLD, ink(STRONG), .Fill, 21.0)
                 if p.plot.len() > 0 { prose(mut v, "b", p.plot, 12.5, ink(SOFT), s.w - 560.0, 17.0, 2.0) }

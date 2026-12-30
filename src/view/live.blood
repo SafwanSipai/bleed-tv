@@ -66,7 +66,7 @@ pub fn nothing(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, w: f32) {
         _ => ("This list is empty", "Choose another group.")
     }
     v.col("nothing", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-        let a = v.style(ui.Style { font: ui.Font.aligned(17.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+        let a = v.style(ui.Style { font: ui.Font.aligned(17.0, SEMIBOLD, .Center), color: .Some(ink(STRONG)) })
         let b = v.style(ui.Style { font: ui.Font.aligned(13.0, REGULAR, .Center), color: .Some(ink(SOFT)) })
         v.text_box("h", head, .Fixed(w - 40.0), .Fixed(25.0), a)
         v.text_box("l", line, .Fixed(w - 40.0), .Fixed(38.0), b)
@@ -128,7 +128,7 @@ priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
             if s.now is .Some(n) { if n.item == item { state(s, n, mut v) } }
             v.spacer("s0", .Fixed(1.0), .Fixed(6.0))
             if on is .Some(pr) {
-                text(mut v, "title", s.epg.str_of(pr.title), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
+                text(mut v, "title", s.epg.str_of(pr.title), 25.0, SEMIBOLD, ink(1.0), .Fill, 34.0)
                 v.row("when", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                     text(mut v, "a", "${clock(s, pr.start)} to ${clock(s, pr.end)}", 13.0, MEDIUM, ink(SOFT), .Hug, 18.0)
                     bar(mut v, "b", 150.0, 4.0, share(pr, s.clock), ink(0.9), ink(0.18))
@@ -143,7 +143,7 @@ priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
                     }
                 }
             } else {
-                text(mut v, "title", s.item_name(item), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
+                text(mut v, "title", s.item_name(item), 25.0, SEMIBOLD, ink(1.0), .Fill, 34.0)
                 text(mut v, "none", if s.guide_loading { "Loading the TV guide" } else if lane == bleed.core.NO_LANE { "No guide for this channel" } else { "Nothing listed right now" }, 13.0, REGULAR, ink(SOFT), .Fill, 18.0)
             }
         }
@@ -178,7 +178,7 @@ pub fn found(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         v.col("p", ui.Box { style: p, w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
             if s.results.len() == 0 {
                 v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                    let a = v.style(ui.Style { font: ui.Font.aligned(17.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+                    let a = v.style(ui.Style { font: ui.Font.aligned(17.0, SEMIBOLD, .Center), color: .Some(ink(STRONG)) })
                     v.text_box("h", "Nothing matches \"${s.query}\"", .Fixed(w - 60.0), .Fixed(25.0), a)
                 }
                 return

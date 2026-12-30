@@ -51,7 +51,7 @@ priv fn titlebar(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
 
 priv fn source_menu(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.row("sources-menu", ui.Box { justify: .End, pad: ui.Insets { top: 52.0, right: 150.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 0.98)), radius: 12.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 1.0)), radius: 12.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
         v.col("m", ui.Box { style: st, w: .Fixed(270.0) }) { mut v =>
             for i in 0..s.sources.len() { option(mut v, i, s.sources[i].name, s.sources[i].id == s.source, .UseSource { id: s.sources[i].id }) }
             option(mut v, 900, "Refresh channels", false, .Refresh)
@@ -76,7 +76,7 @@ pub fn option(mut v: ui.View<bleed.app.Msg>, ix: u64, label: str, on: bool, move
 priv fn welcome(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let _ = s
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
-        let big = v.style(ui.Style { font: ui.Font.aligned(54.0, DISPLAY, .Center), color: .Some(ink(1.0)) })
+        let big = v.style(ui.Style { font: ui.Font.aligned(54.0, SEMIBOLD, .Center), color: .Some(ink(1.0)) })
         v.text_box("name", "Bleed", .Fixed(600.0), .Fixed(70.0), big)
         let sub = v.style(ui.Style { font: ui.Font.aligned(16.0, REGULAR, .Center), color: .Some(ink(SOFT)) })
         v.text_box("sub", "Add the playlist or login from your TV provider.", .Fixed(600.0), .Fixed(24.0), sub)
@@ -107,7 +107,7 @@ priv fn way(mut v: ui.View<bleed.app.Msg>, key: str, icon: str, name: str, line:
 /// Nothing to list yet: still loading, or the reason it failed.
 priv fn waiting(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.col("waiting", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        let big = v.style(ui.Style { font: ui.Font.aligned(22.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+        let big = v.style(ui.Style { font: ui.Font.aligned(22.0, SEMIBOLD, .Center), color: .Some(ink(STRONG)) })
         if s.load_problem.len() == 0 {
             spinner(mut v, 34.0)
             v.text_box("t", "Loading your channels", .Fixed(600.0), .Fixed(30.0), big)

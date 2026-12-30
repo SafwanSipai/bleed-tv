@@ -4,6 +4,7 @@ namespace bleed.win
 pub shareable extern service Kernel {
     fn last_error() -> u32 = "GetLastError"
     fn module_path(module: u64, @ptr mut to: [u16], n: u32) -> u32 = "GetModuleFileNameW"
+    fn set_var(@ptr name: [u8], @ptr value: [u8]) -> i32 = "SetEnvironmentVariableA"
     fn local_alloc(flags: u32, n: u64) -> u64 = "LocalAlloc"
     fn local_free(p: u64) -> u64 = "LocalFree"
     fn copy_out(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory"

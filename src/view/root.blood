@@ -86,14 +86,14 @@ priv fn ch(b: u8) -> ui.KeyIn { .Char { ch: b.to_u32() } }
 priv fn digits(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.row("digits", ui.Box { justify: .End, pad: ui.Insets { top: 72.0, right: 36.0 } }) { mut v =>
         let st = v.style(ui.Style { pad: ui.Insets.xy(22.0, 8.0), ..panel() })
-        v.row("d", ui.Box { style: st, w: .Hug, h: .Fixed(68.0), align: .Center }) { mut v => text(mut v, "n", s.digits, 40.0, DISPLAY, ink(1.0), .Hug, 50.0) }
+        v.row("d", ui.Box { style: st, w: .Hug, h: .Fixed(68.0), align: .Center }) { mut v => text(mut v, "n", s.digits, 40.0, SEMIBOLD, ink(1.0), .Hug, 50.0) }
     }
 }
 
 priv fn toast(s: bleed.app.App, t: bleed.app.Toast, mut v: ui.View<bleed.app.Msg>) {
     let _ = s
     v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: if s.watching { 128.0 } else { 34.0 } } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 0.98)), radius: 12.0, fade_enter: true, fade_exit: true, enter_dy: 10.0, shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.4 })
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 1.0)), radius: 12.0, fade_enter: true, fade_exit: true, enter_dy: 10.0, shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.4 })
         v.row("t", ui.Box { style: st, w: .Hug, h: .Fixed(44.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 18.0, right: if t.label.len() > 0 { 7.0 } else { 18.0 } } }) { mut v =>
             let w = std.num.min(v.measure_text(t.text, ui.Font.sized(13.5, MEDIUM)) + 4.0, 620.0)
             text(mut v, "m", t.text, 13.5, MEDIUM, ink(STRONG), .Fixed(w), 19.0)

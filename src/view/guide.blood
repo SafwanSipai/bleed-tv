@@ -27,7 +27,7 @@ priv fn head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let line = v.style(ui.Style { bg: .Some(ink(0.04)) })
     v.row("head", ui.Box { style: line, h: .Fixed(bleed.app.GUIDE_HEAD), align: .Center }) { mut v =>
         v.row("nav", ui.Box { w: .Fixed(bleed.app.GUIDE_NAME_W), align: .Center, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
-            text(mut v, "day", day(s, s.guide_from), 15.0, DISPLAY, ink(1.0), .Fill, 21.0)
+            text(mut v, "day", day(s, s.guide_from), 15.0, SEMIBOLD, ink(1.0), .Fill, 21.0)
             icon_button(mut v, "l", "Earlier", LEFT, 28.0, 11.0, false, .GuideBy { hours: -2 })
             icon_button(mut v, "r", "Later", RIGHT, 28.0, 11.0, false, .GuideBy { hours: 2 })
             if s.guide_from != bleed.app.half_hour(s.clock) { chip(mut v, "now", "Now", false, .GuideNow) }
@@ -103,10 +103,10 @@ priv fn px(secs: i64) -> f32 { secs.to_f32() / 60.0 * bleed.app.PX_MIN }
 
 priv fn programme(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, prog: u64) {
     let p = s.epg.progs[prog]
-    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 0.96)), fade_enter: true })
+    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 1.0)), fade_enter: true })
     v.row("prog", ui.Box { style: st, h: .Fixed(bleed.app.PROG_H), gap: 24.0, pad: ui.Insets.all(20.0) }) { mut v =>
         v.col("t", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            text(mut v, "n", s.epg.str_of(p.title), 21.0, DISPLAY, ink(1.0), .Fill, 29.0)
+            text(mut v, "n", s.epg.str_of(p.title), 21.0, SEMIBOLD, ink(1.0), .Fill, 29.0)
             text(mut v, "w", "${s.item_name(item)}, ${day(s, p.start)} ${clock(s, p.start)} to ${clock(s, p.end)}", 13.0, MEDIUM, ink(SOFT), .Fill, 18.0)
             text(mut v, "d", if p.desc.len > 0 { s.epg.str_of(p.desc) } else { "The guide has no description for this programme." }, 13.5, REGULAR, ink(0.76), .Fill, 57.0)
         }
@@ -126,7 +126,7 @@ priv fn programme(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, pr
 
 priv fn no_guide(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, h: f32) {
     v.col("noguide", ui.Box { h: .Fixed(h), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
-        let a = v.style(ui.Style { font: ui.Font.aligned(20.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
+        let a = v.style(ui.Style { font: ui.Font.aligned(20.0, SEMIBOLD, .Center), color: .Some(ink(STRONG)) })
         if s.guide_loading { spinner(mut v, 30.0); v.text_box("h", "Loading the TV guide", .Fixed(500.0), .Fixed(28.0), a); return }
         v.text_box("h", "No TV guide", .Fixed(500.0), .Fixed(28.0), a)
         let b = v.style(ui.Style { font: ui.Font.aligned(13.5, REGULAR, .Center), color: .Some(ink(SOFT)) })

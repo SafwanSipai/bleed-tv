@@ -11,7 +11,7 @@ pub fn sheets(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, t: f32) {
         let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(24, 24, 27, 1.0)), radius: 20.0, border_w: 1.0, border: .Some(ink(0.09)), clip_children: true, shadow_blur: 60.0, shadow_dy: 24.0, shadow_alpha: 0.6, scale: 0.97 + 0.03 * t, opacity: t, group_opacity: true })
         v.col("sheet", ui.Box { style: st, w: .Fixed(std.num.min(s.w - 40.0, 620.0)), h: .Fixed(h) }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(64.0), align: .Center, pad: ui.Insets { left: 28.0, right: 16.0 } }) { mut v =>
-                text(mut v, "t", title(s), 20.0, DISPLAY, ink(1.0), .Fill, 28.0)
+                text(mut v, "t", title(s), 20.0, SEMIBOLD, ink(1.0), .Fill, 28.0)
                 icon_button(mut v, "x", "Close", CLOSE, 34.0, 12.0, false, .CloseSheet)
             }
             v.scroll("s", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 28.0, right: 28.0, bottom: 26.0 } }) { mut v => match s.sheet {
@@ -39,11 +39,11 @@ priv fn title(s: bleed.app.App) -> str {
 
 priv fn section(mut v: ui.View<bleed.app.Msg>, key: str, name: str) {
     v.spacer("${key}-s", .Fixed(1.0), .Fixed(12.0))
-    text(mut v, key, name, 15.0, DISPLAY, ink(1.0), .Fill, 22.0)
+    text(mut v, key, name, 15.0, SEMIBOLD, ink(1.0), .Fill, 22.0)
 }
 
 priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
-    text(mut v, "src", "Sources", 15.0, DISPLAY, ink(1.0), .Fill, 22.0)
+    text(mut v, "src", "Sources", 15.0, SEMIBOLD, ink(1.0), .Fill, 22.0)
     for i in 0..s.sources.len() {
         let x = s.sources[i]
         let st = v.style(ui.Style { bg: .Some(ink(0.06)), radius: 12.0 })
@@ -172,7 +172,7 @@ priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
 }
 
 priv fn about(mut v: ui.View<bleed.app.Msg>) {
-    para(mut v, "a", "Bleed 1.1.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "a", "Bleed 1.1.1 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
     para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
     para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
     v.row("l", ui.Box { gap: 8.0 }) { mut v =>

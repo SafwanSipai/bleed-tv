@@ -98,7 +98,6 @@ priv fn second_of(t: std.time.TimeOfDay) -> i64 { t.hour.to_i64() * 3600 + t.min
 priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) needs { ui.WindowHost, bleed.win.Mpv, bleed.win.Kernel, bleed.win.User, bleed.win.Host } {
     r.font(bleed.view.ICONS, "Segoe Fluent Icons")
     let fonts = "${bleed.win.own_folder()}fonts\\"
-    r.font(bleed.view.DISPLAY, "${fonts}InterDisplay-SemiBold.ttf", 2)
     r.font(bleed.view.REGULAR, "${fonts}Inter-Regular.ttf")
     r.font(bleed.view.MEDIUM, "${fonts}Inter-Medium.ttf", 1)
     r.font(bleed.view.SEMIBOLD, "${fonts}Inter-SemiBold.ttf", 2)

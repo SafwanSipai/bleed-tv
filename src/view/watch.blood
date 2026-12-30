@@ -38,7 +38,7 @@ priv fn caption(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg
         v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let over = if on is .Some(_) { n.title } else { n.line }
             if over.len() > 0 { text(mut v, "o", over, 14.0, SEMIBOLD, ink(0.78), .Fill, 20.0) }
-            text(mut v, "h", if on is .Some(p) { s.epg.str_of(p.title) } else { n.title }, 28.0, DISPLAY, ink(1.0), .Fill, 38.0)
+            text(mut v, "h", if on is .Some(p) { s.epg.str_of(p.title) } else { n.title }, 28.0, SEMIBOLD, ink(1.0), .Fill, 38.0)
         }
         if on is .Some(_) { if s.epg.next_up(s.lane(n.item), s.clock) is .Some(nx) {
             v.col("next", ui.Box { w: .Fixed(260.0), gap: 2.0 }) { mut v =>
@@ -170,7 +170,7 @@ priv fn label(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, c: Control, mid: 
     let w = name + keys + 24.0
     let left = std.num.max(12.0, std.num.min(mid - w / 2.0, s.w - w - 12.0))
     v.col("hint-${c.key}", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom: 76.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 0.98)), radius: 9.0, border_w: 1.0, border: .Some(ink(0.10)), fade_enter: true, enter_dy: 3.0, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.4 })
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 1.0)), radius: 9.0, border_w: 1.0, border: .Some(ink(0.10)), fade_enter: true, enter_dy: 3.0, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.4 })
         v.row("h", ui.Box { style: st, w: .Fixed(w), h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             text(mut v, "n", c.name, 13.0, MEDIUM, ink(STRONG), .Fixed(name), 18.0)
             if keys > 0.0 { gap(mut v, "g", 10.0); text(mut v, "k", c.keys, 12.0, REGULAR, ink(SOFT), .Fixed(keys - 10.0), 17.0) }
@@ -186,7 +186,7 @@ priv fn has(s: bleed.app.App, kind: str) -> bool {
 
 priv fn menu(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.row("menurow", ui.Box { justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 0.97)), radius: 14.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, enter_dy: 6.0, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 33, 1.0)), radius: 14.0, pad: ui.Insets.all(6.0), border_w: 1.0, border: .Some(ink(0.09)), fade_enter: true, enter_dy: 6.0, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.5 })
         v.col("menu", ui.Box { style: st, w: .Fixed(260.0) }) { mut v => match s.menu {
             .Audio | .Subtitles => {
                 let kind = if s.menu == .Audio { "audio" } else { "sub" }
@@ -216,7 +216,7 @@ pub fn trouble(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     let busy = match n.phase { .Opening => true, .Showing => s.snap.buffering, .Retrying { .. } => true, .Stuck { .. } => false }
     if !busy && !(n.phase is .Stuck { .. }) { return }
     v.col("trouble", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        let head = v.style(ui.Style { font: ui.Font.aligned(if s.mini { 14.0 } else { 21.0 }, DISPLAY, .Center), color: .Some(ink(1.0)) })
+        let head = v.style(ui.Style { font: ui.Font.aligned(if s.mini { 14.0 } else { 21.0 }, SEMIBOLD, .Center), color: .Some(ink(1.0)) })
         let sub = v.style(ui.Style { font: ui.Font.aligned(14.0, REGULAR, .Center), color: .Some(ink(0.76)) })
         match n.phase {
             .Stuck { code } => {

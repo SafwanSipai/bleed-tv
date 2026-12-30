@@ -7,6 +7,9 @@ priv const ART_JOBS: u64 = 512
 pub fn main() -> u8 {
     provide { ui.WindowHost, ui.desktop.DesktopSys, std.sys.Host, std.tasks.PoolTasks } {
         provide { ui.desktop.Host.Live, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, bleed.win.Host, bleed.win.WinHttp } {
+            // Text over moving video can only be smoothed in grey, so all of it is. Coloured edges in
+            // the pop-ups alone would make the same font look like two.
+            let _ = bleed.win.Kernel.set_var(std.bytes.of_str("BLOOD_UI_CLEARTYPE\0"), std.bytes.of_str("0\0"))
             // With BLEED_HOME set, everything Bleed writes stays in that folder.
             let own = std.sys.Env.var("BLEED_HOME")
             let home = own.clone() ?? "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/Bleed"
