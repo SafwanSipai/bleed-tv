@@ -7,6 +7,6 @@ for f in libmpv-2 vulkan-1 vcruntime140; do [ -f "vendor/bin/$f.dll" ] || { echo
 blood test
 mkdir -p "$out"
 BLOOD_CPU=generic blood build bleed.main --release --lto thin -o "$out/Bleed.exe"
-cp vendor/bin/*.dll "$out/"; cp -r licences "$out/"
+cp vendor/bin/*.dll "$out/"; cp -r licences "$out/"; mkdir -p "$out/fonts"; cp assets/fonts/*.ttf "$out/fonts/"
 "$SYSTEMROOT/System32/tar.exe" -a -cf "$out-windows-x64.zip" -C dist "Bleed-$v"
 ls -la "$out" "$out-windows-x64.zip"; sha256sum "$out-windows-x64.zip"

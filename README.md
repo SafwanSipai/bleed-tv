@@ -6,7 +6,7 @@ Bleed runs on your PC. It has no account, no ads and no tracking. It connects on
 
 ## Install
 
-1. Unzip `Bleed-1.0.0-windows-x64.zip` anywhere.
+1. Unzip `Bleed-1.1.0-windows-x64.zip` anywhere.
 2. Run `Bleed.exe`.
 3. Add an Xtream login, a playlist link or an M3U file.
 
@@ -21,6 +21,7 @@ Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encry
 - Search across channels, titles and what is on now and next
 - Recording, mini player, full screen, sleep timer, audio and subtitle tracks
 - Favourites, recently watched, continue watching, hidden groups (right-click a group)
+- 4K, HDR and high frame rate streams at the full quality the provider sends; interlaced channels at 50 or 60 frames a second
 - Automatic reconnection when a channel drops
 
 ## Keys
@@ -29,7 +30,8 @@ Settings, lists and artwork are kept in `%LOCALAPPDATA%\Bleed`. Logins are encry
 | --- | --- |
 | Up, Down | Change channel while watching, or move in a list |
 | Enter | Play, or show the list while watching |
-| Escape | Back |
+| Escape | Browse while watching, or go back |
+| Home | Stop, and return to the main menu |
 | 0 to 9 | Go to a channel number |
 | Backspace | Previous channel |
 | Space | Pause |
@@ -52,11 +54,11 @@ Bleed is written in [Blood](https://blood-lang.org) 0.0.28. `env.sh` expects the
 ```sh
 . ./env.sh
 blood test
-blood build bleed.main --dev -o build/bleed.exe   # copy vendor/bin/*.dll next to it
+blood build bleed.main --dev -o build/bleed.exe   # copy vendor/bin/*.dll and assets/fonts next to it
 bash tools/release.sh                             # makes the zip in dist/
 ```
 
-`tools/mock.py` is a pretend provider for testing. Set `BLEED_HOME` to keep a test run's files in their own folder, and `BLEED_SILENT=1` to send no sound to the speakers.
+`tools/mock.py` is a pretend provider for testing. `tools/quality.py` compares player settings on a video file. Set `BLEED_HOME` to keep a test run's files in their own folder, and `BLEED_SILENT=1` to send no sound to the speakers.
 
 ## Licences
 

@@ -49,8 +49,8 @@ priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         let st = v.style(ui.Style { bg: .Some(ink(0.06)), radius: 12.0 })
         v.row_at("source", i, ui.Box { style: st, h: .Fixed(60.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 16.0, right: 8.0 } }) { mut v =>
             v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                text(mut v, "n", x.name, 14.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 20.0)
-                text(mut v, "d", source_line(s, x), 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0)
+                text(mut v, "n", x.name, 14.0, SEMIBOLD, ink(STRONG), .Fill, 20.0)
+                text(mut v, "d", source_line(s, x), 12.5, REGULAR, ink(SOFT), .Fill, 17.0)
             }
             if x.id != s.source { chip(mut v, "use", "Use", false, .UseSource { id: x.id }) }
             icon_button(mut v, "e", "Edit ${x.name}", EDIT, 34.0, 13.0, false, .OpenSheet(.EditSource { id: x.id }))
@@ -64,9 +64,9 @@ priv fn settings(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     }
     section(mut v, "play", "Playback")
     toggle(mut v, "hw", "Hardware decoding", "Uses the graphics card. Turn off if the picture is broken.", s.saved.prefs.hardware, .ToggleHardware)
-    toggle(mut v, "di", "Deinterlace", "Removes comb lines from older TV channels.", s.saved.prefs.deinterlace, .ToggleDeinterlace)
+    toggle(mut v, "di", "Full frame rate for interlaced TV", "Plays 1080i channels at 50 or 60 frames a second.", s.saved.prefs.full_rate, .ToggleFullRate)
     toggle(mut v, "rc", "Start with the last channel", "", s.saved.prefs.resume_channel, .ToggleResume)
-    setting(mut v, "buf", "Buffer", "More survives a weak connection. Less changes channel faster.") { mut v =>
+    setting(mut v, "buf", "Buffer", "Fast changes channel quicker. Safe drops out less.") { mut v =>
         for b in [(2u32, "Fast"), (4u32, "Normal"), (15u32, "Safe")] { chip(mut v, b.1, b.1, s.saved.prefs.buffer == b.0, .Buffer { secs: b.0 }) }
     }
     section(mut v, "ui", "Interface")
@@ -93,8 +93,8 @@ priv fn source_line(s: bleed.app.App, x: bleed.core.Source) -> str {
 priv fn setting(mut v: ui.View<bleed.app.Msg>, key: str, name: str, line: str, body: |mut ui.View<bleed.app.Msg>| -> ()) {
     v.row(key, ui.Box { min_h: 44.0, align: .Center, gap: 14.0 }) { mut v =>
         v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-            text(mut v, "n", name, 14.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 20.0)
-            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0) }
+            text(mut v, "n", name, 14.0, MEDIUM, ink(STRONG), .Fill, 20.0)
+            if line.len() > 0 { text(mut v, "l", line, 12.5, REGULAR, ink(SOFT), .Fill, 17.0) }
         }
         v.row("c", ui.Box { w: .Hug, gap: 3.0 }) { mut v => body(mut v) }
     }
@@ -103,8 +103,8 @@ priv fn setting(mut v: ui.View<bleed.app.Msg>, key: str, name: str, line: str, b
 priv fn toggle(mut v: ui.View<bleed.app.Msg>, key: str, name: str, line: str, on: bool, move msg: bleed.app.Msg) {
     v.row(key, ui.Box { min_h: 44.0, align: .Center, gap: 14.0 }) { mut v =>
         v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-            text(mut v, "n", name, 14.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 20.0)
-            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 17.0) }
+            text(mut v, "n", name, 14.0, MEDIUM, ink(STRONG), .Fill, 20.0)
+            if line.len() > 0 { text(mut v, "l", line, 12.5, REGULAR, ink(SOFT), .Fill, 17.0) }
         }
         let x = v.spring("k", if on { 1.0 } else { 0.0 }, motion.SWIFT)
         let track = v.style(ui.Style { bg: .Some(ink(0.16 + 0.78 * x)), radius: 13.0 })
@@ -135,7 +135,7 @@ priv fn form(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     if s.form.problem.len() > 0 {
         v.row("prob", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             glyph(mut v, "i", WARN, 13.0, hot(), 18.0)
-            text(mut v, "p", s.form.problem, 13.0, ui.FACE_MEDIUM, ui.Color.srgb(255, 138, 116, 1.0), .Fill, 19.0)
+            text(mut v, "p", s.form.problem, 13.0, MEDIUM, ui.Color.srgb(255, 138, 116, 1.0), .Fill, 19.0)
         }
         v.describe_live_polite()
     }
@@ -148,8 +148,8 @@ priv fn form(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
 
 priv fn input(mut v: ui.View<bleed.app.Msg>, key: str, label: str, hint: str, value: str, field: bleed.app.Field) {
     v.col(key, ui.Box { gap: 5.0 }) { mut v =>
-        text(mut v, "l", label, 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fill, 18.0)
-        let st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(ink(if value.len() == 0 { FAINT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.08)), radius: 10.0, border_w: 1.0, border: .Some(ink(0.08)), pressed_border: .Some(ink(0.5)), pad: ui.Insets.xy(12.0, 0.0) })
+        text(mut v, "l", label, 12.5, MEDIUM, ink(SOFT), .Fill, 18.0)
+        let st = v.style(ui.Style { font: ui.Font.sized(14.0, REGULAR), color: .Some(ink(if value.len() == 0 { FAINT } else { STRONG })), caret_ink: .Some(ink(1.0)), bg: .Some(ink(0.08)), radius: 10.0, border_w: 1.0, border: .Some(ink(0.08)), pressed_border: .Some(ink(0.5)), pad: ui.Insets.xy(12.0, 0.0) })
         v.field("f", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), style: st }) { move t => .Type { field, text: t } }
         submits(mut v)
     }
@@ -158,21 +158,21 @@ priv fn input(mut v: ui.View<bleed.app.Msg>, key: str, label: str, hint: str, va
 priv fn shortcuts(mut v: ui.View<bleed.app.Msg>) {
     let i: u64 = 0
     for k in [
-        ("Esc", "Leave full screen, or switch between picture and list"), ("Up, Down", "Change channel while watching, or move through a list"), ("Left, Right", "Skip 10 seconds, or change group")
+        ("Esc", "Leave full screen, or switch between picture and list"), ("Home", "Stop, and return to the main menu"), ("Up, Down", "Change channel while watching, or move through a list"), ("Left, Right", "Skip 10 seconds, or change group")
         ("Enter", "Play what is selected, or show the list while watching"), ("0 to 9", "Go to a channel number"), ("Backspace", "Previous channel"), ("Space", "Pause"), ("F", "Full screen"), ("P", "Mini player")
         ("M", "Mute"), ("- and =", "Volume"), ("S", "Add to favourites"), ("R", "Record"), ("C", "Next subtitle track"), ("A", "Next audio track"), ("I", "Stream details")
         ("G", "TV guide"), ("/ or Ctrl K", "Search"), ("Ctrl 1 to 4", "Live, Guide, Movies, Series"), ("Ctrl R", "Refresh channels")
     ] {
         v.row_ix(i, ui.Box { h: .Fixed(30.0), align: .Center, gap: 16.0 }) { mut v =>
-            text(mut v, "k", k.0, 13.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fixed(130.0), 18.0)
-            text(mut v, "d", k.1, 13.0, ui.FACE_REGULAR, ink(SOFT), .Fill, 18.0)
+            text(mut v, "k", k.0, 13.0, SEMIBOLD, ink(STRONG), .Fixed(130.0), 18.0)
+            text(mut v, "d", k.1, 13.0, REGULAR, ink(SOFT), .Fill, 18.0)
         }
         i += 1
     }
 }
 
 priv fn about(mut v: ui.View<bleed.app.Msg>) {
-    para(mut v, "a", "Bleed 1.0.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
+    para(mut v, "a", "Bleed 1.1.0 is a free TV player for playlists you already have. It comes with no channels.", 40.0)
     para(mut v, "b", "It has no accounts, no ads and no tracking. It connects only to the addresses in your sources and to the picture and guide addresses they name. Logins are encrypted for your Windows account.", 60.0)
     para(mut v, "c", "Written in Blood. Video is played by mpv and FFmpeg, used under the LGPL 2.1 or later. Their licences and source links are in the licences folder next to Bleed.", 60.0)
     v.row("l", ui.Box { gap: 8.0 }) { mut v =>
@@ -182,4 +182,4 @@ priv fn about(mut v: ui.View<bleed.app.Msg>) {
     }
 }
 
-priv fn para(mut v: ui.View<bleed.app.Msg>, key: str, s: str, h: f32) { text(mut v, key, s, 13.5, ui.FACE_REGULAR, ink(0.8), .Fill, h) }
+priv fn para(mut v: ui.View<bleed.app.Msg>, key: str, s: str, h: f32) { text(mut v, key, s, 13.5, REGULAR, ink(0.8), .Fill, h) }

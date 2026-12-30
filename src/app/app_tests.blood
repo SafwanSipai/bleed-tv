@@ -154,3 +154,10 @@ test "a click on a row that a reload has just removed does nothing" {
     for m in move late { update(mut s, move m) }
     assert s.now is .None
 }
+
+test "the quality readout names the size and the nearest standard rate" {
+    assert bleed.view.quality(bleed.win.Snapshot { w: 3840, h: 2160, fps: 59.94 }) == "4K 60 fps"
+    assert bleed.view.quality(bleed.win.Snapshot { w: 1920, h: 1080, fps: 50.1 }) == "1080p 50 fps"
+    assert bleed.view.quality(bleed.win.Snapshot { w: 720, h: 576, fps: 0.0 }) == "576p"
+    assert bleed.view.quality(bleed.win.Snapshot {}) == ""
+}

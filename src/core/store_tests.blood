@@ -27,3 +27,8 @@ test "recents keep one entry per channel, newest first" {
     s.visit(98)
     assert s.recents.len() == 60 && s.recents[0] == 98 && s.recents[1] == 99 && s.recents[2] == 97
 }
+
+test "settings saved by version 1.0.0 still load after a setting was replaced" {
+    let s = read_saved(std.bytes.of_str("{\"prefs\":{\"volume\":40.0,\"deinterlace\":false},\"favourites\":[7]}"))
+    assert s.prefs.volume == 40.0 && s.prefs.full_rate && s.is_favourite(7)
+}

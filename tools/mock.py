@@ -92,6 +92,10 @@ class H(BaseHTTPRequestHandler):
         p, _, q = self.path.partition("?"); s = p.strip("/").split("/"); hits[s[0]] = hits.get(s[0], 0) + 1
         if s[0] == "hits": return self.send(json.dumps(hits).encode(), "application/json")
         if s[0] == "small.m3u": return self.send(playlist(0))
+        if s[0] == "quality.m3u": return self.send(("#EXTM3U\n" + "".join(f'#EXTINF:-1 group-title="Quality",{n}\n{B}/quality/{u}\n' for n, u in [("Ultra HD 60", "uhd.ts"), ("Interlaced 1080", "tv50i.ts"), ("Many sizes", "master.m3u8")])).encode())
+        if s[0] == "quality" and s[1] == "master.m3u8": return self.send(f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1280x720\n{B}/quality/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=46000000,RESOLUTION=3840x2160,FRAME-RATE=60\n{B}/quality/uhd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\n{B}/quality/tv50i.m3u8\n".encode(), "application/vnd.apple.mpegurl")
+        if s[0] == "quality" and s[1].endswith(".m3u8"): return self.send(f"#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\n{B}/quality/{'a' if s[1] == 'low.m3u8' else s[1][:-5]}.ts\n#EXT-X-ENDLIST\n".encode(), "application/vnd.apple.mpegurl")
+        if s[0] == "quality": return self.file(os.path.join(HERE, os.path.basename(s[1])))
         if s[0] == "big.m3u": return self.send(BIGLIST)
         if s[0] == "guide.xml.gz": return self.send(GUIDE)
         if s[0] == "xmltv.php": return self.send(gzip.decompress(GUIDE), "text/xml")

@@ -37,6 +37,10 @@ pub shareable extern service Mpv {
     seekable: bool = false
     /// Width over height of the picture as shown.
     shape: f64 = 0.0
+    /// Size of the picture as sent, and frames shown each second.
+    w: i64 = 0
+    h: i64 = 0
+    fps: f64 = 0.0
 }
 
 @derive(Show, std.Json) pub struct Track {
@@ -68,7 +72,7 @@ pub fn Player.open(parent: u64, w: i32, h: i32) -> Player needs { Mpv, User } {
         ("load-unsafe-playlists", "no"), ("vo", "gpu-next"), ("gpu-context", "d3d11"), ("idle", "yes"), ("keep-open", "no")
         ("force-window", "yes"), ("background-color", "#000000"), ("network-timeout", "20"), ("demuxer-max-bytes", "192MiB")
         ("demuxer-max-back-bytes", "96MiB"), ("cache", "yes"), ("force-seekable", "no"), ("sub-auto", "no"), ("audio-client-name", "Bleed")
-        ("hls-bitrate", "max"), ("volume-max", "150"), ("stop-screensaver", "no")
+        ("hls-bitrate", "max"), ("scale", "ewa_lanczossharp"), ("hdr-peak-percentile", "99.995"), ("hdr-contrast-recovery", "0.30"), ("volume-max", "150"), ("stop-screensaver", "no")
     ] { let _ = Mpv.set_option(m, narrow(kv.0), narrow(kv.1)) }
     if Mpv.initialize(m) < 0 { Mpv.terminate(m); return Player {} }
     Player { h: m, child }
@@ -138,6 +142,7 @@ pub fn Player.snapshot(p: Player) -> Snapshot needs { Mpv } {
     Snapshot {
         pos: p.f64_of("time-pos"), dur: p.f64_of("duration"), ahead: p.f64_of("demuxer-cache-duration")
         paused: p.flag_of("pause"), buffering: p.flag_of("paused-for-cache"), seekable: p.flag_of("seekable"), shape: p.f64_of("video-params/aspect")
+        w: p.i64_of("width"), h: p.i64_of("height"), fps: p.f64_of("estimated-vf-fps")
     }
 }
 

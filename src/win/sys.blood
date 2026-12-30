@@ -3,6 +3,7 @@ namespace bleed.win
 
 pub shareable extern service Kernel {
     fn last_error() -> u32 = "GetLastError"
+    fn module_path(module: u64, @ptr mut to: [u16], n: u32) -> u32 = "GetModuleFileNameW"
     fn local_alloc(flags: u32, n: u64) -> u64 = "LocalAlloc"
     fn local_free(p: u64) -> u64 = "LocalFree"
     fn copy_out(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory"
@@ -56,6 +57,15 @@ pub shareable extern service Host {
     fn hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
     fn wake() = "blood_win_wake_ui"
     fn titlebar(hwnd: u64, height: f32, flags: u32, @ptr rects: [f32], n: u32) -> u32 = "blood_win_set_titlebar"
+}
+
+/// The folder Bleed.exe is in.
+pub fn own_folder() -> str needs { Kernel } {
+    let buf = Vec.filled(4096, 0u16)
+    let n = Kernel.module_path(0, mut buf, 4096).to_u64()
+    while n > 0 && buf[n - 1] != 92 { n -= 1 }
+    buf.truncate(n)
+    std.utf16.utf16_to_utf8_lossy(buf)
 }
 
 /// UTF-16 with a trailing NUL.

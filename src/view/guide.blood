@@ -35,7 +35,7 @@ priv fn head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         let n = (s.guide_span() / 1800 + 1).to_u64()
         for i in 0..n {
             let t = s.guide_from + i.to_i64() * 1800
-            v.row_ix(i, ui.Box { w: .Fixed(30.0 * bleed.app.PX_MIN) }) { mut v => text(mut v, "t", clock(s, t), 12.5, ui.FACE_MEDIUM, ink(SOFT), .Fixed(90.0), 18.0) }
+            v.row_ix(i, ui.Box { w: .Fixed(30.0 * bleed.app.PX_MIN) }) { mut v => text(mut v, "t", clock(s, t), 12.5, MEDIUM, ink(SOFT), .Fixed(90.0), 18.0) }
         }
     }
     wheel(mut v, .Days)
@@ -50,7 +50,7 @@ priv fn lane(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, i: u64) {
         let st = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if here { 0.12 } else { 0.0 })), hover_bg: .Some(ink(0.16)), pressed_bg: .Some(ink(0.24)) })
         v.row("ch", ui.Box { style: st, w: .Fixed(bleed.app.GUIDE_NAME_W - 8.0), h: .Fixed(bleed.app.GUIDE_ROW - 4.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, right: 8.0 } }) { mut v =>
             picture(mut v, "logo", s.picture(it.logo, bleed.app.LOGO_PX), name, 40.0, 32.0, 6.0, false)
-            text(mut v, "n", name, 13.0, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 18.0)
+            text(mut v, "n", name, 13.0, SEMIBOLD, ink(STRONG), .Fill, 18.0)
         }
         v.on_click(.Play { item })
         v.on_right_click(.Star { item })
@@ -86,8 +86,8 @@ priv fn cells(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
             v.row_at("p", i, ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { right: 3.0 } }) { mut v =>
                 v.col("c", ui.Box { style: st, w: .Fill, h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(if w > 40.0 { 10.0 } else { 3.0 }, 0.0) }) { mut v =>
                     if w > 34.0 {
-                        text(mut v, "t", s.epg.str_of(p.title), 13.0, ui.FACE_SEMIBOLD, c, .Fill, 18.0)
-                        if w > 80.0 { text(mut v, "h", clock(s, p.start), 11.5, ui.FACE_REGULAR, if chosen { soot(0.6) } else { ink(FAINT + 0.1) }, .Fill, 16.0) }
+                        text(mut v, "t", s.epg.str_of(p.title), 13.0, SEMIBOLD, c, .Fill, 18.0)
+                        if w > 80.0 { text(mut v, "h", clock(s, p.start), 11.5, REGULAR, if chosen { soot(0.6) } else { ink(FAINT + 0.1) }, .Fill, 16.0) }
                     }
                 }
                 v.on_click(.Prog { item, prog: i })
@@ -95,7 +95,7 @@ priv fn cells(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
             }
             i += 1
         }
-        if first >= stop { text(mut v, "none", "No guide for this channel", 12.5, ui.FACE_REGULAR, ink(FAINT), .Fill, 18.0) }
+        if first >= stop { text(mut v, "none", "No guide for this channel", 12.5, REGULAR, ink(FAINT), .Fill, 18.0) }
     }
 }
 
@@ -107,8 +107,8 @@ priv fn programme(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, pr
     v.row("prog", ui.Box { style: st, h: .Fixed(bleed.app.PROG_H), gap: 24.0, pad: ui.Insets.all(20.0) }) { mut v =>
         v.col("t", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
             text(mut v, "n", s.epg.str_of(p.title), 21.0, DISPLAY, ink(1.0), .Fill, 29.0)
-            text(mut v, "w", "${s.item_name(item)}, ${day(s, p.start)} ${clock(s, p.start)} to ${clock(s, p.end)}", 13.0, ui.FACE_MEDIUM, ink(SOFT), .Fill, 18.0)
-            text(mut v, "d", if p.desc.len > 0 { s.epg.str_of(p.desc) } else { "The guide has no description for this programme." }, 13.5, ui.FACE_REGULAR, ink(0.76), .Fill, 57.0)
+            text(mut v, "w", "${s.item_name(item)}, ${day(s, p.start)} ${clock(s, p.start)} to ${clock(s, p.end)}", 13.0, MEDIUM, ink(SOFT), .Fill, 18.0)
+            text(mut v, "d", if p.desc.len > 0 { s.epg.str_of(p.desc) } else { "The guide has no description for this programme." }, 13.5, REGULAR, ink(0.76), .Fill, 57.0)
         }
         v.col("b", ui.Box { w: .Hug, gap: 8.0, align: .End }) { mut v =>
             icon_button(mut v, "x", "Close", CLOSE, 30.0, 11.0, false, .CloseProg)
@@ -129,7 +129,7 @@ priv fn no_guide(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, h: f32) {
         let a = v.style(ui.Style { font: ui.Font.aligned(20.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
         if s.guide_loading { spinner(mut v, 30.0); v.text_box("h", "Loading the TV guide", .Fixed(500.0), .Fixed(28.0), a); return }
         v.text_box("h", "No TV guide", .Fixed(500.0), .Fixed(28.0), a)
-        let b = v.style(ui.Style { font: ui.Font.aligned(13.5, ui.FACE_REGULAR, .Center), color: .Some(ink(SOFT)) })
+        let b = v.style(ui.Style { font: ui.Font.aligned(13.5, REGULAR, .Center), color: .Some(ink(SOFT)) })
         v.text_box("l", s.guide_problem, .Fixed(500.0), .Fixed(38.0), b)
         button(mut v, "add", "Add a guide address", ADD, .Solid, .OpenSheet(.EditSource { id: s.source }))
     }

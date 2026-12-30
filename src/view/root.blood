@@ -48,6 +48,7 @@ priv fn keys(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     v.key(.Enter, none, .Enter)
     v.key(.Up, none, .Step { dx: 0, dy: -1 })
     v.key(.Down, none, .Step { dx: 0, dy: 1 })
+    if s.now is .Some(_) { v.key(.Home, none, .Stop) }
     v.key(.PageUp, none, if s.watching { .Zap { by: -1 } } else { .Step { dx: 0, dy: -8 } })
     v.key(.PageDown, none, if s.watching { .Zap { by: 1 } } else { .Step { dx: 0, dy: 8 } })
     v.key(ch('k'), ctrl, .Search)
@@ -94,8 +95,8 @@ priv fn toast(s: bleed.app.App, t: bleed.app.Toast, mut v: ui.View<bleed.app.Msg
     v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: if s.watching { 128.0 } else { 34.0 } } }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 34, 37, 0.98)), radius: 12.0, fade_enter: true, fade_exit: true, enter_dy: 10.0, shadow_blur: 30.0, shadow_dy: 8.0, shadow_alpha: 0.4 })
         v.row("t", ui.Box { style: st, w: .Hug, h: .Fixed(44.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 18.0, right: if t.label.len() > 0 { 7.0 } else { 18.0 } } }) { mut v =>
-            let w = std.num.min(v.measure_text(t.text, ui.Font.sized(13.5, ui.FACE_MEDIUM)) + 4.0, 620.0)
-            text(mut v, "m", t.text, 13.5, ui.FACE_MEDIUM, ink(STRONG), .Fixed(w), 19.0)
+            let w = std.num.min(v.measure_text(t.text, ui.Font.sized(13.5, MEDIUM)) + 4.0, 620.0)
+            text(mut v, "m", t.text, 13.5, MEDIUM, ink(STRONG), .Fixed(w), 19.0)
             if t.undo is .Some(m) { chip(mut v, "u", t.label, true, m.clone()) }
         }
     }
@@ -108,8 +109,8 @@ priv fn stats(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         v.col("p", ui.Box { style: st, w: .Fixed(320.0), gap: 5.0 }) { mut v =>
             for i in 0..s.stats.len() {
                 v.row_ix(i, ui.Box { gap: 10.0 }) { mut v =>
-                    text(mut v, "k", s.stats[i].0, 12.0, ui.FACE_REGULAR, ink(SOFT), .Fixed(96.0), 17.0)
-                    text(mut v, "v", s.stats[i].1, 12.0, ui.FACE_MEDIUM, ink(STRONG), .Fill, 17.0)
+                    text(mut v, "k", s.stats[i].0, 12.0, REGULAR, ink(SOFT), .Fixed(96.0), 17.0)
+                    text(mut v, "v", s.stats[i].1, 12.0, MEDIUM, ink(STRONG), .Fill, 17.0)
                 }
             }
         }

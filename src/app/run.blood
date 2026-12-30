@@ -2,7 +2,7 @@
 namespace bleed.app
 
 /// Things the loop holds that are not part of the app's own state.
-priv struct Rig { player: bleed.win.Player = bleed.win.Player {}, hwnd: u64 = 0, chrome: u8 = 255, tw: f32 = 0.0, bounds: bleed.win.Bounds = bleed.win.Bounds {}, awake: bool = false, dirty: bool = false, moved: bool = false, mini_at: i64 = 0, back: bleed.win.Bounds = bleed.win.Bounds {}, saved_at: i64 = 0, crop: bool = false, bare: bool = false, used: Vec<(u64, u64)> = [], frame: u64 = 0 }
+priv struct Rig { player: bleed.win.Player = bleed.win.Player {}, hwnd: u64 = 0, chrome: u8 = 255, tw: f32 = 0.0, bounds: bleed.win.Bounds = bleed.win.Bounds {}, awake: bool = false, dirty: bool = false, moved: bool = false, mini_at: i64 = 0, back: bleed.win.Bounds = bleed.win.Bounds {}, saved_at: i64 = 0, crop: bool = false, bare: bool = false, sharp: bool = true, drops: i64 = 0, drops_at: i64 = 0, used: Vec<(u64, u64)> = [], frame: u64 = 0 }
 
 pub fn run(home: str, videos: str, net: std.sync.Channel<Job>, art: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { ui.WindowHost, ui.desktop.Host, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, bleed.win.Host, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let s = App { calm: bleed.win.wants_calm() }
@@ -33,6 +33,7 @@ pub fn run(home: str, videos: str, net: std.sync.Channel<Job>, art: std.sync.Cha
             // The field is drawn only after this message, so the keyboard follows a moment later.
             if m is .Search { c.after(std.time.millis(16), .Focus(ui.key("root").child("browse").child("title").child("search").child("q"))) }
             if m is .OpenSheet(.AddLink | .AddXtream) { c.after(std.time.millis(16), .Focus(ui.key("root").child("scrim").child("sheet").child("s").child("address").child("f"))) }
+            if m is .Stop && s.full { c.fullscreen() }
             if m is .Focus(id) { c.focus(id); return }
             update(mut s, move m)
         }
@@ -94,9 +95,13 @@ priv fn now(mut s: App) needs { std.sys.Clock } {
 
 priv fn second_of(t: std.time.TimeOfDay) -> i64 { t.hour.to_i64() * 3600 + t.minute.to_i64() * 60 + t.second.to_i64() }
 
-priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) needs { ui.WindowHost, bleed.win.Mpv, bleed.win.User, bleed.win.Host } {
+priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) needs { ui.WindowHost, bleed.win.Mpv, bleed.win.Kernel, bleed.win.User, bleed.win.Host } {
     r.font(bleed.view.ICONS, "Segoe Fluent Icons")
-    r.font(bleed.view.DISPLAY, "Segoe UI Variable Display", 2)
+    let fonts = "${bleed.win.own_folder()}fonts\\"
+    r.font(bleed.view.DISPLAY, "${fonts}InterDisplay-SemiBold.ttf", 2)
+    r.font(bleed.view.REGULAR, "${fonts}Inter-Regular.ttf")
+    r.font(bleed.view.MEDIUM, "${fonts}Inter-Medium.ttf", 1)
+    r.font(bleed.view.SEMIBOLD, "${fonts}Inter-SemiBold.ttf", 2)
     rig.hwnd = bleed.win.Host.hwnd_for_host(r.window_handle(ui.app.MAIN))
     let b = bleed.win.Bounds {}
     let _ = bleed.win.User.client(rig.hwnd, mut b)
@@ -106,7 +111,7 @@ priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) 
     s.set("volume", "${p.volume}")
     s.set("mute", if p.muted { "yes" } else { "no" })
     s.set("hwdec", if p.hardware { "auto-safe" } else { "no" })
-    s.set("deinterlace", if p.deinterlace { "yes" } else { "no" })
+    s.set("deinterlace", if p.full_rate { "auto" } else { "no" })
     s.apply_fit()
     s.apply_buffer()
     if p.maximised { let _ = bleed.win.User.show(rig.hwnd, 3) }
@@ -131,6 +136,7 @@ priv fn numbers(p: bleed.win.Player) -> Vec<(str, str)> needs { bleed.win.Mpv, b
     let hw = p.text_of("hwdec-current")
     [
         ("Picture", "${p.i64_of("width")} x ${p.i64_of("height")}")
+        ("Shown at", "${p.i64_of("osd-width")} x ${p.i64_of("osd-height")}")
         ("Frame rate", std.text.fmt_f64_fixed(p.f64_of("estimated-vf-fps"), 2))
         ("Video", p.text_of("video-codec"))
         ("Decoder", if hw.len() == 0 || hw == "no" { "Processor" } else { "Graphics card (${hw})" })
@@ -188,10 +194,10 @@ priv fn frame(mut s: App, mut rig: Rig) needs { bleed.win.Mpv, bleed.win.User, b
         rig.chrome = mode
         rig.tw = s.w
         let right = s.w - 150.0
-        let sw = bleed.view.SEARCH_W + 84.0
+        let sw = bleed.view.SEARCH_W + 150.0
         let rects: Vec<f32> = match mode {
             0 => [12.0, 8.0, bleed.view.TABS_W, 40.0, right - sw, 8.0, sw, 40.0]
-            1 | 2 => [8.0, 6.0, 48.0, 44.0, 0.0, 0.0, 0.0, 0.0]
+            1 | 2 => [8.0, 6.0, bleed.view.EXIT_W, 44.0, 0.0, 0.0, 0.0, 0.0]
             _ => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         }
         let _ = bleed.win.Host.titlebar(rig.hwnd, if mode == 3 { 34.0 } else { TOP }, if mode >= 2 { 5 } else { 4 }, rects, 2)
@@ -202,6 +208,7 @@ priv fn frame(mut s: App, mut rig: Rig) needs { bleed.win.Mpv, bleed.win.User, b
     let room = rig.bounds.right.to_f64() / std.num.max(rig.bounds.bottom, 1).to_f64()
     let crop = s.saved.prefs.fit == .Cover || (shape > 0.0 && shape / room < 1.09 && room / shape < 1.09)
     if crop != rig.crop { rig.crop = crop; rig.player.set("panscan", if crop { "1.0" } else { "0.0" }) }
+    ease_off(s, mut rig)
     // The pointer goes with the controls. Windows brings it back at the first movement.
     let bare = s.watching && !s.controls()
     if bare && !rig.bare { let _ = bleed.win.User.set_cursor(0) }
@@ -211,6 +218,16 @@ priv fn frame(mut s: App, mut rig: Rig) needs { bleed.win.Mpv, bleed.win.User, b
 }
 
 /// Keeps the size for next time, unless the window is maximised, full screen or the mini player.
+/// The sharp scaler costs graphics time. A PC that drops frames with it gets the standard one for
+/// the rest of the run, because a missed frame shows more than a softer edge.
+priv fn ease_off(s: App, mut rig: Rig) needs { bleed.win.Mpv } {
+    if !rig.sharp || s.now is .None || s.snap.paused || s.ms - rig.drops_at < 4000 { return }
+    let drops = rig.player.i64_of("frame-drop-count")
+    if drops - rig.drops > 20 && s.ms - rig.drops_at < 8000 { rig.sharp = false; rig.player.set("scale", "lanczos") }
+    rig.drops = drops
+    rig.drops_at = s.ms
+}
+
 priv fn remember_window(mut s: App, rig: Rig) needs { bleed.win.User } {
     if s.mini { return }
     s.saved.prefs.maximised = bleed.win.User.is_zoomed(rig.hwnd) != 0

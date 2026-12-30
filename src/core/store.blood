@@ -40,7 +40,8 @@ namespace bleed.core
     hardware: bool = true
     /// Seconds of stream kept ready; more survives a poor connection, less starts sooner.
     buffer: u32 = 4
-    deinterlace: bool = false
+    /// Shows both halves of each interlaced frame, so 1080i plays at 50 or 60 frames a second.
+    full_rate: bool = true
     clock24: bool = true
     fit: Fit = .Contain
     resume_channel: bool = true

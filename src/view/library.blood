@@ -35,8 +35,8 @@ priv fn card(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, ix: u64, item: u32
         v.describe_label(name)
         v.spacer("s", .Fixed(1.0), .Fixed(6.0))
         v.row("n", ui.Box { gap: 6.0, pad: ui.Insets { left: 3.0 } }) { mut v =>
-            text(mut v, "t", name, 13.0, ui.FACE_MEDIUM, ink(if here { 1.0 } else { 0.84 }), .Fill, 18.0)
-            if it.rating > 0 { text_right(mut v, "r", "${it.rating / 10}.${it.rating % 10}", 12.0, ui.FACE_REGULAR, ink(FAINT + 0.1), .Fixed(26.0), 18.0) }
+            text(mut v, "t", name, 13.0, MEDIUM, ink(if here { 1.0 } else { 0.84 }), .Fill, 18.0)
+            if it.rating > 0 { text_right(mut v, "r", "${it.rating / 10}.${it.rating % 10}", 12.0, REGULAR, ink(FAINT + 0.1), .Fixed(26.0), 18.0) }
         }
     }
 }
@@ -78,11 +78,11 @@ priv fn page_head(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, w:
                     if d.genre.len() > 0 { facts.push(d.genre.clone()) }
                 }
                 if it.rating > 0 { facts.push("${it.rating / 10}.${it.rating % 10} out of 10") }
-                text(mut v, "f", if facts.len() > 0 { listed(facts) } else { s.cat.str_of(s.cat.groups[it.group.to_u64()].name) }, 13.5, ui.FACE_MEDIUM, ink(SOFT), .Fill, 20.0)
+                text(mut v, "f", if facts.len() > 0 { listed(facts) } else { s.cat.str_of(s.cat.groups[it.group.to_u64()].name) }, 13.5, MEDIUM, ink(SOFT), .Fill, 20.0)
                 v.spacer("s1", .Fixed(1.0), .Fixed(10.0))
                 if s.detail is .Some(d) {
                     if d.plot.len() > 0 { prose(mut v, "p", d.plot, 14.0, ink(0.8), std.num.min(w - 250.0, 720.0), 20.0, 4.0) }
-                    if d.cast.len() > 0 { v.spacer("s2", .Fixed(1.0), .Fixed(4.0)); text(mut v, "c", "With ${d.cast}", 12.5, ui.FACE_REGULAR, ink(FAINT + 0.1), .Fill, 18.0) }
+                    if d.cast.len() > 0 { v.spacer("s2", .Fixed(1.0), .Fixed(4.0)); text(mut v, "c", "With ${d.cast}", 12.5, REGULAR, ink(FAINT + 0.1), .Fill, 18.0) }
                 }
                 v.space()
                 actions(s, mut v, item)
@@ -104,8 +104,8 @@ priv fn actions(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32) {
             let next = s.resume_part()
             if next is .Some(i) { let p = d.parts[i.to_u64()]; button(mut v, "play", "Continue season ${p.season}, episode ${p.number}", PLAY, .Solid, .PlayPart { at: i }) }
             else if d.parts.len() > 0 { let list = s.season_parts(); if list.len() > 0 { button(mut v, "play", "Play episode ${d.parts[list[0].to_u64()].number}", PLAY, .Solid, .PlayPart { at: list[0] }) } }
-            else { text(mut v, "none", "Your provider lists no episodes for this title.", 13.5, ui.FACE_REGULAR, ink(SOFT), .Fill, 20.0) }
-        } else { text(mut v, "none", "The details did not load.", 13.5, ui.FACE_REGULAR, ink(SOFT), .Fixed(170.0), 20.0); button(mut v, "again", "Try again", REFRESH, .Quiet, .Open { item }) }
+            else { text(mut v, "none", "Your provider lists no episodes for this title.", 13.5, REGULAR, ink(SOFT), .Fill, 20.0) }
+        } else { text(mut v, "none", "The details did not load.", 13.5, REGULAR, ink(SOFT), .Fixed(170.0), 20.0); button(mut v, "again", "Try again", REFRESH, .Quiet, .Open { item }) }
         let fav = s.saved.is_favourite(it.id)
         icon_button(mut v, "star", if fav { "Remove from favourites" } else { "Add to favourites" }, if fav { STARRED } else { STAR }, 38.0, 16.0, false, .Star { item })
     }
@@ -127,13 +127,13 @@ priv fn part(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, at: u32, show: u64
         v.row("r", ui.Box { style: st, h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             text(mut v, "n", "${p.number}", 20.0, DISPLAY, ink(SOFT), .Fixed(34.0), 28.0)
             v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                text(mut v, "a", if p.title.len() > 0 { p.title } else { "Episode ${p.number}" }, 14.5, ui.FACE_SEMIBOLD, ink(STRONG), .Fill, 21.0)
+                text(mut v, "a", if p.title.len() > 0 { p.title } else { "Episode ${p.number}" }, 14.5, SEMIBOLD, ink(STRONG), .Fill, 21.0)
                 if p.plot.len() > 0 { prose(mut v, "b", p.plot, 12.5, ink(SOFT), s.w - 560.0, 17.0, 2.0) }
             }
             if s.saved.mark_at(key) is .Some(m) {
                 if s.saved.marks[m].done { glyph(mut v, "done", CHECK, 14.0, ink(SOFT), 20.0) } else { bar(mut v, "b", 80.0, 4.0, (s.saved.marks[m].pos / s.saved.marks[m].dur).to_f32(), ink(0.95), ink(0.18)) }
             }
-            if p.secs > 0 { text_right(mut v, "d", "${p.secs / 60} min", 12.5, ui.FACE_REGULAR, ink(SOFT), .Fixed(56.0), 18.0) }
+            if p.secs > 0 { text_right(mut v, "d", "${p.secs / 60} min", 12.5, REGULAR, ink(SOFT), .Fixed(56.0), 18.0) }
         }
         v.on_click(.PlayPart { at })
         v.describe_label("Episode ${p.number}, ${p.title}")

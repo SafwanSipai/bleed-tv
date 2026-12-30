@@ -39,8 +39,8 @@ priv fn group_row(mut v: ui.View<bleed.app.Msg>, ix: u64, icon: str, name: str, 
     v.row_ix(ix, ui.Box { h: .Fixed(bleed.app.GROUP_ROW), pad: ui.Insets { left: 7.0, right: 9.0, top: 1.0, bottom: 1.0 } }) { mut v =>
         v.row("r", ui.Box { style: st, h: .Fixed(bleed.app.GROUP_ROW - 2.0), align: .Center, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
             if icon.len() > 0 { glyph(mut v, "i", icon, 13.0, ink(if on { STRONG } else { SOFT }), 18.0); gap(mut v, "g", 9.0) }
-            text(mut v, "n", name, 13.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, ink(if on { 1.0 } else { 0.8 }), .Fill, 19.0)
-            if count > 0 { gap(mut v, "g2", 8.0); text_right(mut v, "c", "${count}", 11.5, ui.FACE_REGULAR, ink(FAINT), .Fixed(44.0), 16.0) }
+            text(mut v, "n", name, 13.5, if on { SEMIBOLD } else { REGULAR }, ink(if on { 1.0 } else { 0.8 }), .Fill, 19.0)
+            if count > 0 { gap(mut v, "g2", 8.0); text_right(mut v, "c", "${count}", 11.5, REGULAR, ink(FAINT), .Fixed(44.0), 16.0) }
         }
         v.on_click(move msg)
         v.describe_label(name)
@@ -67,7 +67,7 @@ pub fn nothing(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, w: f32) {
     }
     v.col("nothing", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
         let a = v.style(ui.Style { font: ui.Font.aligned(17.0, DISPLAY, .Center), color: .Some(ink(STRONG)) })
-        let b = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), color: .Some(ink(SOFT)) })
+        let b = v.style(ui.Style { font: ui.Font.aligned(13.0, REGULAR, .Center), color: .Some(ink(SOFT)) })
         v.text_box("h", head, .Fixed(w - 40.0), .Fixed(25.0), a)
         v.text_box("l", line, .Fixed(w - 40.0), .Fixed(38.0), b)
     }
@@ -88,12 +88,12 @@ pub fn channel(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, here:
         }
         gap(mut v, "g", 11.0)
         v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-            text(mut v, "n", name, 14.0, ui.FACE_SEMIBOLD, main, .Fill, 20.0)
+            text(mut v, "n", name, 14.0, SEMIBOLD, main, .Fill, 20.0)
             let on = s.epg.on_air(s.lane(item), s.clock)
-            if line.len() > 0 { text(mut v, "l", line, 12.5, ui.FACE_REGULAR, soft, .Fill, 17.0) }
+            if line.len() > 0 { text(mut v, "l", line, 12.5, REGULAR, soft, .Fill, 17.0) }
             else if on is .Some(p) {
                 v.row("on", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
-                    text(mut v, "l", s.epg.str_of(p.title), 12.5, ui.FACE_REGULAR, soft, .Fill, 17.0)
+                    text(mut v, "l", s.epg.str_of(p.title), 12.5, REGULAR, soft, .Fill, 17.0)
                     bar(mut v, "b", 44.0, 3.0, share(p, s.clock), if here { soot(0.75) } else { ink(0.75) }, if here { soot(0.16) } else { ink(0.16) })
                 }
             }
@@ -101,7 +101,7 @@ pub fn channel(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>, item: u32, here:
         if s.saved.is_favourite(it.id) { gap(mut v, "g2", 8.0); glyph(mut v, "fav", STARRED, 11.0, soft, 14.0) }
         // The channel that is on carries the red dot in place of its number.
         if playing { let d = v.style(ui.Style { bg: .Some(hot()), radius: 4.0 }); v.row("on-now", ui.Box { w: .Fixed(42.0), justify: .End }) { mut v => v.rect("dot", ui.Box { style: d, w: .Fixed(8.0), h: .Fixed(8.0) }) } }
-        else if it.number > 0 { gap(mut v, "g3", 8.0); text_right(mut v, "num", "${it.number}", 12.0, ui.FACE_REGULAR, if here { soot(0.5) } else { ink(FAINT) }, .Fixed(34.0), 17.0) }
+        else if it.number > 0 { gap(mut v, "g3", 8.0); text_right(mut v, "num", "${it.number}", 12.0, REGULAR, if here { soot(0.5) } else { ink(FAINT) }, .Fixed(34.0), 17.0) }
     }
     v.on_click(move msg)
     v.on_right_click(.Star { item })
@@ -122,7 +122,7 @@ priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
         v.col("card", ui.Box { style: p, w: .Fixed(std.num.min(w, 640.0)), gap: 4.0 }) { mut v =>
             v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                 picture(mut v, "logo", s.picture(it.logo, bleed.app.LOGO_PX), s.item_name(item), 52.0, 34.0, 6.0, false)
-                text(mut v, "ch", s.item_name(item), 14.0, ui.FACE_SEMIBOLD, ink(SOFT), .Fill, 20.0)
+                text(mut v, "ch", s.item_name(item), 14.0, SEMIBOLD, ink(SOFT), .Fill, 20.0)
                 icon_button(mut v, "star", if s.saved.is_favourite(it.id) { "Remove from favourites" } else { "Add to favourites" }, if s.saved.is_favourite(it.id) { STARRED } else { STAR }, 34.0, 15.0, false, .Star { item })
             }
             if s.now is .Some(n) { if n.item == item { state(s, n, mut v) } }
@@ -130,21 +130,21 @@ priv fn info(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
             if on is .Some(pr) {
                 text(mut v, "title", s.epg.str_of(pr.title), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
                 v.row("when", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-                    text(mut v, "a", "${clock(s, pr.start)} to ${clock(s, pr.end)}", 13.0, ui.FACE_MEDIUM, ink(SOFT), .Hug, 18.0)
+                    text(mut v, "a", "${clock(s, pr.start)} to ${clock(s, pr.end)}", 13.0, MEDIUM, ink(SOFT), .Hug, 18.0)
                     bar(mut v, "b", 150.0, 4.0, share(pr, s.clock), ink(0.9), ink(0.18))
-                    text(mut v, "left", "${(pr.end - s.clock + 59) / 60} min left", 13.0, ui.FACE_REGULAR, ink(SOFT), .Hug, 18.0)
+                    text(mut v, "left", "${(pr.end - s.clock + 59) / 60} min left", 13.0, REGULAR, ink(SOFT), .Hug, 18.0)
                 }
                 if pr.desc.len > 0 { v.spacer("s1", .Fixed(1.0), .Fixed(6.0)); prose(mut v, "desc", s.epg.str_of(pr.desc), 13.5, ink(0.76), std.num.min(w, 640.0) - 44.0, 19.0, 4.0) }
                 if s.epg.next_up(lane, s.clock) is .Some(nx) {
                     v.spacer("s2", .Fixed(1.0), .Fixed(8.0))
                     v.row("next", ui.Box { gap: 10.0 }) { mut v =>
-                        text(mut v, "t", clock(s, nx.start), 13.0, ui.FACE_MEDIUM, ink(SOFT), .Fixed(if s.saved.prefs.clock24 { 42.0 } else { 66.0 }), 18.0)
-                        text(mut v, "n", s.epg.str_of(nx.title), 13.0, ui.FACE_REGULAR, ink(STRONG), .Fill, 18.0)
+                        text(mut v, "t", clock(s, nx.start), 13.0, MEDIUM, ink(SOFT), .Fixed(if s.saved.prefs.clock24 { 42.0 } else { 66.0 }), 18.0)
+                        text(mut v, "n", s.epg.str_of(nx.title), 13.0, REGULAR, ink(STRONG), .Fill, 18.0)
                     }
                 }
             } else {
                 text(mut v, "title", s.item_name(item), 25.0, DISPLAY, ink(1.0), .Fill, 34.0)
-                text(mut v, "none", if s.guide_loading { "Loading the TV guide" } else if lane == bleed.core.NO_LANE { "No guide for this channel" } else { "Nothing listed right now" }, 13.0, ui.FACE_REGULAR, ink(SOFT), .Fill, 18.0)
+                text(mut v, "none", if s.guide_loading { "Loading the TV guide" } else if lane == bleed.core.NO_LANE { "No guide for this channel" } else { "Nothing listed right now" }, 13.0, REGULAR, ink(SOFT), .Fill, 18.0)
             }
         }
     }
@@ -158,7 +158,7 @@ priv fn state(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>)
         .Retrying { tries, .. } => busy(mut v, if tries > 1 { "No picture yet, trying again" } else { "Connecting" })
         .Stuck { code } => v.row("stuck", ui.Box { align: .Center, gap: 14.0, pad: ui.Insets { top: 8.0 } }) { mut v =>
             glyph(mut v, "i", WARN, 15.0, hot(), 20.0)
-            text(mut v, "w", why(code), 13.0, ui.FACE_REGULAR, ink(0.8), .Fill, 38.0)
+            text(mut v, "w", why(code), 13.0, REGULAR, ink(0.8), .Fill, 38.0)
             button(mut v, "r", "Try again", "", .Quiet, .Retry)
         }
     }
@@ -167,7 +167,7 @@ priv fn state(s: bleed.app.App, n: bleed.app.Now, mut v: ui.View<bleed.app.Msg>)
 priv fn busy(mut v: ui.View<bleed.app.Msg>, line: str) {
     v.row("busy", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
         spinner(mut v, 16.0)
-        text(mut v, "l", line, 13.0, ui.FACE_MEDIUM, ink(0.8), .Fill, 18.0)
+        text(mut v, "l", line, 13.0, MEDIUM, ink(0.8), .Fill, 18.0)
     }
 }
 

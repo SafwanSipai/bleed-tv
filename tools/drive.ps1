@@ -41,7 +41,7 @@ foreach ($a in $Do) {
     'text' { foreach ($c in $v.ToCharArray()) { [void][W]::PostMessageW($h, 0x102, [IntPtr][int]$c, [IntPtr]1); Start-Sleep -Milliseconds 15 } }
     'size' { [void][W]::SetWindowPos($h, [IntPtr]0, 0, 0, [int]([double]$p[0] * $s), [int]([double]$p[1] * $s), 0x16) }
     # Slides the window under the resting cursor; otherwise Windows reports the pointer as gone at once.
-    'under' { $q = New-Object W+P; [void][W]::GetCursorPos([ref]$q); [void][W]::SetWindowPos($h, [IntPtr]0, $q.x - 640, $q.y - 400, 0, 0, 0x15) }
+    'under' { if (-not $v) { $p = 640, 400 }; $q = New-Object W+P; [void][W]::GetCursorPos([ref]$q); [void][W]::SetWindowPos($h, [IntPtr]0, ($q.x - [int]([double]$p[0] * $s)), ($q.y - [int]([double]$p[1] * $s)), 0, 0, 0x15) }
     'close' { [void][W]::PostMessageW($h, 0x10, [IntPtr]0, [IntPtr]0) }
   }
 }

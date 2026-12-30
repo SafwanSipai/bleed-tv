@@ -176,7 +176,7 @@ pub fn update(mut s: App, move m: Msg) {
         .UseSource { id } => { s.menu = .None; s.screen = .Live; s.open_source(id, false) }
         .Refresh => { s.menu = .None; if s.source != 0 { s.open_source(s.source, true) } }
         .ToggleHardware => { s.saved.prefs.hardware = !s.saved.prefs.hardware; s.set("hwdec", if s.saved.prefs.hardware { "auto-safe" } else { "no" }); s.acts.push(.SaveState) }
-        .ToggleDeinterlace => { s.saved.prefs.deinterlace = !s.saved.prefs.deinterlace; s.set("deinterlace", if s.saved.prefs.deinterlace { "yes" } else { "no" }); s.acts.push(.SaveState) }
+        .ToggleFullRate => { s.saved.prefs.full_rate = !s.saved.prefs.full_rate; s.set("deinterlace", if s.saved.prefs.full_rate { "auto" } else { "no" }); s.acts.push(.SaveState) }
         .ToggleClock => { s.saved.prefs.clock24 = !s.saved.prefs.clock24; s.acts.push(.SaveState) }
         .ToggleResume => { s.saved.prefs.resume_channel = !s.saved.prefs.resume_channel; s.acts.push(.SaveState) }
         .ToggleMotion => { s.saved.prefs.reduce_motion = !s.saved.prefs.reduce_motion; s.acts.push(.SaveState) }

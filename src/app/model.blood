@@ -250,7 +250,7 @@ pub enum Msg {
     UseSource { id: u64 }
     Refresh
     ToggleHardware
-    ToggleDeinterlace
+    ToggleFullRate
     ToggleClock
     ToggleResume
     ToggleMotion

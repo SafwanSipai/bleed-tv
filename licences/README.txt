@@ -22,3 +22,8 @@ vulkan-1.dll
 
 vcruntime140.dll
   The Microsoft Visual C++ runtime, unmodified, from the Visual Studio 2022 redistributable files.
+
+fonts/Inter*.ttf
+  Inter 4.1 by The Inter Project Authors, unmodified.
+  Licence: SIL Open Font License 1.1. See Inter.txt.
+  https://github.com/rsms/inter
