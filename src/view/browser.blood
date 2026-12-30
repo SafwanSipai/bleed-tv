@@ -123,12 +123,11 @@ priv fn waiting(s: bleed.app.App, mut v: ui.View<bleed.app.Msg>) {
     }
 }
 
-/// A turning arc.
+/// A turning arc. The window turns it on every screen refresh, without waiting for a redraw.
 pub fn spinner(mut v: ui.View<bleed.app.Msg>, size: f32) {
-    v.canvas("spin", ui.Size { w: size, h: size }) { mut c, t =>
-        let a = ((t.seconds() * 7.0) % 6.283185307).to_f32()
+    v.canvas("spin", ui.Size { w: size, h: size }) { mut c, _t =>
         let mid = ui.canvas.Pt { x: size / 2.0, y: size / 2.0 }
         c.arc(mid, size / 2.0 - 2.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 2.5, ink: ink(0.16) })
-        c.arc(mid, size / 2.0 - 2.0, a, a + 1.7, ui.canvas.StrokeStyle { width: 2.5, ink: ink(0.95), caps: 1 })
+        c.arc(mid, size / 2.0 - 2.0, 0.0, 1.7, ui.canvas.StrokeStyle { width: 2.5, ink: ink(0.95), caps: 1, drift: .Spin { rad_per_s: 7.0 } })
     }
 }

@@ -2,7 +2,7 @@
 namespace bleed.app
 
 /// Things the loop holds that are not part of the app's own state.
-priv struct Rig { player: bleed.win.Player = bleed.win.Player {}, hwnd: u64 = 0, chrome: u8 = 255, tw: f32 = 0.0, bounds: bleed.win.Bounds = bleed.win.Bounds {}, awake: bool = false, dirty: bool = false, moved: bool = false, mini_at: i64 = 0, back: bleed.win.Bounds = bleed.win.Bounds {}, saved_at: i64 = 0, crop: bool = false, bare: bool = false, sharp: bool = true, drops: i64 = 0, drops_at: i64 = 0, used: Vec<(u64, u64)> = [], frame: u64 = 0 }
+priv struct Rig { player: bleed.win.Player = bleed.win.Player {}, hwnd: u64 = 0, chrome: u8 = 255, tw: f32 = 0.0, asked_at: i64 = 0, bounds: bleed.win.Bounds = bleed.win.Bounds {}, awake: bool = false, dirty: bool = false, moved: bool = false, mini_at: i64 = 0, back: bleed.win.Bounds = bleed.win.Bounds {}, saved_at: i64 = 0, crop: bool = false, bare: bool = false, sharp: bool = true, drops: i64 = 0, drops_at: i64 = 0, used: Vec<(u64, u64)> = [], frame: u64 = 0 }
 
 pub fn run(home: str, videos: str, net: std.sync.Channel<Job>, art: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { ui.WindowHost, ui.desktop.Host, bleed.win.Mpv, bleed.win.Kernel, bleed.win.Crypt, bleed.win.User, bleed.win.Host, std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let s = App { calm: bleed.win.wants_calm() }
@@ -45,7 +45,7 @@ pub fn run(home: str, videos: str, net: std.sync.Channel<Job>, art: std.sync.Cha
             if std.sys.Env.var("BLEED_SILENT") is .Some(_) { rig.player.set("ao", "null") }
         }
         now(mut s)
-        let changed = pump(mut s, rig)
+        let changed = pump(mut s, mut rig)
         loop {
             match done.try_recv() {
                 .Ok(d) => { changed = true; if d is .Art { .. } { hang(mut r, mut s, mut rig, move d) } else { s.finish(move d) } }
@@ -117,14 +117,16 @@ priv fn start(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig) 
 }
 
 /// Reads what the player did since the last turn. Returns whether the interface shows any of it.
-priv fn pump(mut s: App, rig: Rig) -> bool needs { bleed.win.Mpv, bleed.win.Kernel } {
+priv fn pump(mut s: App, mut rig: Rig) -> bool needs { bleed.win.Mpv, bleed.win.Kernel } {
     let any = false
     while rig.player.event() is .Some(e) {
         any = true
         if e == .Opened || e == .Showing { s.tracks = rig.player.tracks() }
         s.on_player(e)
     }
-    if s.now is .None { return any }
+    // Each question waits for the player, so asking on every frame would make animations stutter.
+    if s.now is .None || (!any && s.ms - rig.asked_at < POLL && s.ms >= rig.asked_at) { return any }
+    rig.asked_at = s.ms
     let was = s.snap
     s.snap = rig.player.snapshot()
     if s.show_stats { s.stats = numbers(rig.player); any = true }
@@ -290,3 +292,5 @@ priv fn hang(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut rig: Rig, m
 }
 
 priv const ART_KEEP: u64 = 700
+/// Milliseconds between looks at the player's position and buffer.
+priv const POLL: i64 = 100
